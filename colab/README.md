@@ -1,0 +1,43 @@
+# ManimGX on Google Colab (native GPU profile)
+
+This folder adds a Colab deployment profile to the upstream ManimGX project. It does **not** fork or replace the Rust renderer: Colab installs the official native `manimgx` wheel, so scenes use the same wgpu renderer and x264 encoder as a normal Linux installation.
+
+## Why this avoids avoidable slowdowns
+
+- Use a Colab **GPU runtime** and verify ManimGX's actual wgpu adapter before rendering. Colab exposes CUDA but may omit Vulkan/EGL registration manifests; the setup writes temporary manifests pointing to the NVIDIA libraries already mounted by Colab. This enables ManimGX's Vulkan path without replacing the driver or renderer. The notebook stops if the engine is still on a CPU adapter (including bundled lavapipe), rather than silently presenting a CPU render as a GPU run.
+- Reuse Colab's Python when it is already 3.13+. For older runtimes, install an isolated Python 3.13 and a prebuilt wheel. This avoids compiling the Rust engine in each temporary Colab session. The project requires Python 3.13+.
+- Keep rendering in ManimGX's native process. It already requests the high-performance adapter and overlaps GPU startup with CLI/scene loading. This profile does not add Python multiprocessing or copy frames through Python, both of which can create new bottlenecks.
+- Benchmark warm runs separately from the first run and preserve full-resolution / full-fps defaults unless you explicitly ask for a draft.
+
+## Start
+
+1. Open `ManimGX_Colab.ipynb` in Colab.
+2. In **Runtime → Change runtime type**, choose **T4 GPU** (or another available GPU).
+3. Run the setup cell. It creates `/content/manimgx-venv` and installs `manimgx==0.1.1` there.
+4. Run the GPU diagnostic cell. It must report a Vulkan backend and `DiscreteGpu` (the adapter name should be the allocated NVIDIA GPU). If it reports CPU/lavapipe, stop there: the notebook will not render and hide the issue.
+5. Edit the example scene cell, render, and display the MP4.
+
+The runtime needs outbound access to PyPI the first time it installs the wheel. `/content` is ephemeral; copy completed videos to Drive or download them before the runtime is reset. No Drive mount, account token, or Colab CLI is required for the notebook workflow.
+
+## Fair performance checks
+
+`diagnostics.py bench SCENE.py` does a priming render, then reports per-run wall time and the renderer's own render-time report. Each CLI run is a fresh process, so its timing includes process startup and GPU initialization; the priming run may warm OS/driver caches but does not leave the GPU context resident. Compare the **same scene, resolution, fps, quality/preset, and allocated GPU model**, with the same priming policy. Keep first-run/setup time separate, and do not compare a warm render with another renderer's cold start.
+
+For multi-scene pipelines, `render_batch.py SCENE_A.py:ClassA SCENE_B.py:ClassB` renders scenes **sequentially in one Python process**. The native engine keeps a process-wide wgpu device and pipeline cache, so this avoids recreating the GPU context for every scene and avoids competing parallel jobs. Example:
+
+```sh
+python /content/render_batch.py \\
+  /content/scene_a.py:SceneA /content/scene_b.py:SceneB \\
+  --resolution 1920x1080 --fps 60 --preset medium
+```
+
+It writes MP4s and `render-batch.json`; unlike `manimgx render`, it does not create storyboards or run layout checks. Use the official CLI for those review/QA outputs.
+
+GPU utilization is not expected to remain at 100% for every scene. Scene evaluation, typesetting, data transfer and H.264 encoding can be CPU-bound; short or simple scenes may finish before the GPU is fully occupied. A notebook cannot guarantee a fixed render time on Colab's shared hardware. This profile prevents accidental software rendering and avoids adding render-pipeline stages. On the tested Colab T4, the unmodified `manimgx==0.1.1` wheel selected `Tesla T4 / Vulkan / DiscreteGpu` once the missing Colab ICD/EGL manifests were registered. For the same 3-second 3D surface scene at 1920×1080, 60 fps and `medium` preset, the first GPU CLI render reported 12.2 s; subsequent GPU runs reported 6.9, 5.8 and 6.9 s (median 6.9 s). With the unconfigured Colab runtime, the same wheel selected CPU `llvmpipe` and the render reported 152.3 s. These are environment-specific smoke measurements, not a universal speed guarantee; broader no-slower claims should use a larger suite and matched hardware.
+
+## Files
+
+- `ManimGX_Colab.ipynb` — setup, hardware guard, editable example, render, preview and repeatable benchmark.
+- `diagnostics.py` — adapter inspection and CLI render timing from a shell.
+- `render_batch.py` — sequential multi-scene MP4 export in one process, reusing the GPU/device and pipelines.
+- `benchmark-report.md` — the tested T4 adapter and render-time measurements, with caveats.
