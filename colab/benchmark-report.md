@@ -57,3 +57,14 @@ That is about **3.46× faster** with `ultrafast`, at the cost of roughly 14× th
 ## Sequential pipeline check
 
 `render_batch.py` was exercised on the same T4 with two 1.02-second scenes in one process. The in-process `Scene.render()` calls took 0.744 s and 0.725 s, produced non-empty MP4s, and reported the Tesla T4 adapter. The helper intentionally renders sequentially so scenes reuse the process-wide wgpu device and its pipelines rather than launching competing GPU processes. These brief scenes validate the runner; they do not establish a general speedup factor.
+
+## Two-minute phased-array draft render
+
+The repository's `videos/phased_array_two_min.py` scene was rendered on a Colab Tesla T4 / Vulkan with x264 `ultrafast`, CRF 25. ManimGX does not implement the familiar `-ql` alias; the documented equivalent is 854×480 at 15 fps. The resulting H.264 file is 120.067 s, 1,801 frames, approximately 12.9 MB.
+
+| Run | ManimGX render time | CLI wall time | Notes |
+|---|---:|---:|---|
+| QL-equivalent, T4 run 1 | 128.2 s | 129.73 s | Initial measured render |
+| QL-equivalent, repeat | 113.0 s | 114.33 s | Same scene/profile; Colab allocation and runtime state can vary |
+
+These are observations for this scene and shared T4 allocations, not a timing guarantee. Use `colab/render_profile.py` to reproduce the profile and write a per-render JSON report.

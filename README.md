@@ -13,6 +13,10 @@ This project does **not** fork or patch ManimGX's rendering engine. It installs 
 
 The current profile expects the NVIDIA GLX/EGL libraries already exposed by a Colab GPU runtime. It creates temporary Vulkan/EGL manifests in `/content`; it does not replace the host driver. On a CPU runtime or if those libraries are missing, the guard stops rather than reporting a CPU render as a GPU run.
 
+## Included phased-array scene
+
+The repository includes [`videos/phased_array_two_min.py`](videos/phased_array_two_min.py), a mixed 2D/3D, two-minute phased-array visualization. Follow the [reproduction guide](colab/README.md#reproduce-the-phased-array-video) to render it with explicit `ql`, `qm`, or `qh` profiles and save a timing report. The MP4 outputs are intentionally git-ignored; the source is the reproducible artifact.
+
 If Colab shows a GPU in `nvidia-smi` but ManimGX still runs slowly, see [Troubleshooting: GPU visible, CPU rendering](TROUBLESHOOTING.md). The root cause we encountered was a missing Vulkan ICD **and** EGL vendor registration, which left ManimGX on CPU `llvmpipe` despite the T4 being present.
 
 ## Multi-scene pipeline

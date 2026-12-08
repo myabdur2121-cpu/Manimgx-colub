@@ -19,6 +19,30 @@ This folder adds a Colab deployment profile to the upstream ManimGX project. It 
 
 The runtime needs outbound access to PyPI the first time it installs the wheel. `/content` is ephemeral; copy completed videos to Drive or download them before the runtime is reset. No Drive mount, account token, or Colab CLI is required for the notebook workflow.
 
+## Reproduce the phased-array video
+
+The scene source is `videos/phased_array_two_min.py` and defines `PhasedArray`. After cloning this repository into the Colab VM and running the notebook's setup and GPU-diagnostic cells, use `colab/render_profile.py` to render it with a named output profile. The wrapper validates the Vulkan GPU, streams progress heartbeats, measures both renderer and command wall time, and writes a JSON report beside the MP4.
+
+```sh
+# In Colab, after the setup and GPU check in ManimGX_Colab.ipynb:
+!git clone https://github.com/myabdur2121-cpu/Manimgx-colub.git /content/Manimgx-colub
+%cd /content/Manimgx-colub
+
+!python colab/render_profile.py videos/phased_array_two_min.py \\
+  --scene PhasedArray --profile ql \\
+  --output /content/PhasedArray_ql.mp4
+
+!python colab/render_profile.py videos/phased_array_two_min.py \\
+  --scene PhasedArray --profile qm \\
+  --output /content/PhasedArray_qm.mp4
+
+from google.colab import files
+files.download('/content/PhasedArray_qm.mp4')
+files.download('/content/PhasedArray_qm.mp4.json')
+```
+
+Profiles are explicit equivalents, not built-in ManimGX `-q*` flags: `ql` = 854×480 at 15 fps, `qm` = 1280×720 at 30 fps, and `qh` = 1920×1080 at 60 fps. The wrapper defaults to x264 `ultrafast` and CRF 25; override with `--preset` or `--crf` when file size or compression quality matters more. The adjacent `.mp4.json` report records the adapter, settings, render time, output size, and SHA-256. Colab credentials are never stored in this repository; each operator must have their own access to a GPU runtime.
+
 ## Fair performance checks
 
 `diagnostics.py bench SCENE.py` does a priming render, then reports per-run wall time and the renderer's own render-time report. Each CLI run is a fresh process, so its timing includes process startup and GPU initialization; the priming run may warm OS/driver caches but does not leave the GPU context resident. Compare the **same scene, resolution, fps, quality/preset, and allocated GPU model**, with the same priming policy. Keep first-run/setup time separate, and do not compare a warm render with another renderer's cold start.
@@ -38,6 +62,7 @@ GPU utilization is not expected to remain at 100% for every scene. Scene evaluat
 ## Files
 
 - `ManimGX_Colab.ipynb` — setup, hardware guard, editable example, render, preview and repeatable benchmark.
-- `diagnostics.py` — adapter inspection and CLI render timing from a shell.
+- `diagnostics.py` — adapter inspection and repeatable CLI render timing from a shell.
+- `render_profile.py` — one-scene `ql`/`qm`/`qh` profile render with GPU guard, progress heartbeat, and JSON timing/hash report.
 - `render_batch.py` — sequential multi-scene MP4 export in one process, reusing the GPU/device and pipelines.
 - `benchmark-report.md` — the tested T4 adapter and render-time measurements, with caveats.
