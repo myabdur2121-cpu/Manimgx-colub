@@ -13,6 +13,8 @@ This project does **not** fork or patch ManimGX's rendering engine. It installs 
 
 The current profile expects the NVIDIA GLX/EGL libraries already exposed by a Colab GPU runtime. It creates temporary Vulkan/EGL manifests in `/content`; it does not replace the host driver. On a CPU runtime or if those libraries are missing, the guard stops rather than reporting a CPU render as a GPU run.
 
+If Colab shows a GPU in `nvidia-smi` but ManimGX still runs slowly, see [Troubleshooting: GPU visible, CPU rendering](TROUBLESHOOTING.md). The root cause we encountered was a missing Vulkan ICD **and** EGL vendor registration, which left ManimGX on CPU `llvmpipe` despite the T4 being present.
+
 ## Multi-scene pipeline
 
 For repeated scenes, upload `colab/render_batch.py` and the scene files to `/content`, then run them sequentially in one process:

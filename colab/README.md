@@ -1,6 +1,6 @@
 # ManimGX on Google Colab (native GPU profile)
 
-This folder adds a Colab deployment profile to the upstream ManimGX project. It does **not** fork or replace the Rust renderer: Colab installs the official native `manimgx` wheel, so scenes use the same wgpu renderer and x264 encoder as a normal Linux installation.
+This folder adds a Colab deployment profile to the upstream ManimGX project. It does **not** fork or replace the Rust renderer: Colab installs the official native `manimgx` wheel, so scenes use the same wgpu renderer and x264 encoder as a normal Linux installation. The root [troubleshooting note](../TROUBLESHOOTING.md) explains the CPU fallback issue encountered and why the NVIDIA Vulkan and EGL manifests must both be registered.
 
 ## Why this avoids avoidable slowdowns
 
