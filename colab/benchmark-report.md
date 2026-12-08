@@ -32,6 +32,28 @@ All outputs were non-empty and had the same size (369,989 bytes). The first GPU 
 
 A separate simple 2D smoke render (2.5 seconds of animation, 1920×1080 at 60 fps) selected the same T4 adapter and took 2.5, 3.0 and 2.8 seconds in three CLI runs (median 2.8 s renderer time; 3.78 s median end-to-end process wall time).
 
+## Speed-preset comparison
+
+To isolate the large encoder difference, the exact upstream `benchmarks/scenes/orbit_manimgx.py` scene (10-second surface + curve + moving ball + orbiting camera) was run three times per preset on a Colab T4 with the same ManimGX wheel, 1920×1080, 60 fps and CRF 23:
+
+| x264 preset | Renderer times | Median | Median command wall | Output size |
+|---|---:|---:|---:|---:|
+| `ultrafast` | 13.2, 8.4, 8.2 s | 8.4 s | 9.02 s | 43.7 MB |
+| `medium` | 33.3, 34.3, 32.9 s | 33.3 s | 34.15 s | 5.65 MB |
+
+The first `ultrafast` run is cold; later runs are faster. `ultrafast` was about 4.0× faster than `medium` for this T4 scene, but produced a much larger file. The upstream README benchmark used `ultrafast`; comparing it with our earlier `medium` Colab run was not a fair preset comparison.
+
+## One-minute speed-profile check
+
+The same 60-second 3D rotating-surface scene was rendered at full HD and 60 fps in two separate T4 sessions, using the same official wheel, CRF and Vulkan adapter:
+
+| Preset | Renderer time | End-to-end CLI wall | MP4 size |
+|---|---:|---:|---:|
+| `medium` | 128.1 s | 129.3 s | 9.52 MB |
+| `ultrafast` | 37.0 s | 37.68 s | 133.46 MB |
+
+That is about **3.46× faster** with `ultrafast`, at the cost of roughly 14× the file size. `ffprobe` confirmed the output stream as H.264, 1920×1080, 60/1 fps and 3601 frames (60.0167 s including ManimGX's closing frame). Based on this measurement, the Colab notebook, diagnostics helper and batch helper now default to `ultrafast` at CRF 23; users can switch `PRESET` / `--preset` back to `medium` when compact output matters more than speed. Results are specific to these scenes and shared T4 runtimes; the original engine and rendering code are unchanged.
+
 ## Sequential pipeline check
 
 `render_batch.py` was exercised on the same T4 with two 1.02-second scenes in one process. The in-process `Scene.render()` calls took 0.744 s and 0.725 s, produced non-empty MP4s, and reported the Tesla T4 adapter. The helper intentionally renders sequentially so scenes reuse the process-wide wgpu device and its pipelines rather than launching competing GPU processes. These brief scenes validate the runner; they do not establish a general speedup factor.

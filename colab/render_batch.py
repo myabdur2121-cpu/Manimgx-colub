@@ -97,7 +97,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("scenes", nargs="+", help="scene.py or scene.py:SceneClass; rendered sequentially")
     parser.add_argument("--resolution", default="1920x1080", help="WIDTHxHEIGHT; default: 1920x1080")
     parser.add_argument("--fps", type=int, default=60)
-    parser.add_argument("--preset", default="medium")
+    parser.add_argument("--preset", default="ultrafast")
     parser.add_argument("--crf", type=float, default=23)
     parser.add_argument("--output-dir", type=Path, default=Path("/content/manimgx-output"))
     args = parser.parse_args(argv)

@@ -1,6 +1,6 @@
 # ManimGX on Google Colab (native GPU profile)
 
-This folder adds a Colab deployment profile to the upstream ManimGX project. It does **not** fork or replace the Rust renderer: Colab installs the official native `manimgx` wheel, so scenes use the same wgpu renderer and x264 encoder as a normal Linux installation. The root [troubleshooting note](../TROUBLESHOOTING.md) explains the CPU fallback issue encountered and why the NVIDIA Vulkan and EGL manifests must both be registered.
+This folder adds a Colab deployment profile to the upstream ManimGX project. It does **not** fork or replace the Rust renderer: Colab installs the official native `manimgx` wheel, so scenes use the same wgpu renderer and x264 encoder as a normal Linux installation. The root [troubleshooting note](../TROUBLESHOOTING.md) explains the CPU fallback issue encountered and why the NVIDIA Vulkan and EGL manifests must both be registered. For speed-first Colab exports, the notebook and batch helper use x264 `ultrafast` at CRF 23; this keeps the CRF quality target but can make files substantially larger than `medium`.
 
 ## Why this avoids avoidable slowdowns
 
@@ -28,12 +28,12 @@ For multi-scene pipelines, `render_batch.py SCENE_A.py:ClassA SCENE_B.py:ClassB`
 ```sh
 python /content/render_batch.py \\
   /content/scene_a.py:SceneA /content/scene_b.py:SceneB \\
-  --resolution 1920x1080 --fps 60 --preset medium
+  --resolution 1920x1080 --fps 60 --preset ultrafast
 ```
 
 It writes MP4s and `render-batch.json`; unlike `manimgx render`, it does not create storyboards or run layout checks. Use the official CLI for those review/QA outputs.
 
-GPU utilization is not expected to remain at 100% for every scene. Scene evaluation, typesetting, data transfer and H.264 encoding can be CPU-bound; short or simple scenes may finish before the GPU is fully occupied. A notebook cannot guarantee a fixed render time on Colab's shared hardware. This profile prevents accidental software rendering and avoids adding render-pipeline stages. On the tested Colab T4, the unmodified `manimgx==0.1.1` wheel selected `Tesla T4 / Vulkan / DiscreteGpu` once the missing Colab ICD/EGL manifests were registered. For the same 3-second 3D surface scene at 1920×1080, 60 fps and `medium` preset, the first GPU CLI render reported 12.2 s; subsequent GPU runs reported 6.9, 5.8 and 6.9 s (median 6.9 s). With the unconfigured Colab runtime, the same wheel selected CPU `llvmpipe` and the render reported 152.3 s. These are environment-specific smoke measurements, not a universal speed guarantee; broader no-slower claims should use a larger suite and matched hardware.
+GPU utilization is not expected to remain at 100% for every scene. Scene evaluation, typesetting, data transfer and H.264 encoding can be CPU-bound; short or simple scenes may finish before the GPU is fully occupied. A notebook cannot guarantee a fixed render time on Colab's shared hardware. This profile prevents accidental software rendering and avoids adding render-pipeline stages. On the tested Colab T4, the unmodified `manimgx==0.1.1` wheel selected `Tesla T4 / Vulkan / DiscreteGpu` once the missing Colab ICD/EGL manifests were registered. For the same 3-second 3D surface scene at 1920×1080, 60 fps and `medium` preset, the first GPU CLI render reported 12.2 s; subsequent GPU runs reported 6.9, 5.8 and 6.9 s (median 6.9 s). With the unconfigured Colab runtime, the same wheel selected CPU `llvmpipe` and the render reported 152.3 s. A one-minute, 1080p60 rotating-surface run took 128.1 s at `medium` (9.5 MB) and 37.0 s at `ultrafast` (133.5 MB), with the same scene/CRF/adapter across separate T4 sessions. This is about 3.5× faster at the cost of a much larger file; see the [benchmark report](benchmark-report.md). These are environment-specific measurements, not a universal speed guarantee; broader comparisons need matched hardware and settings.
 
 ## Files
 

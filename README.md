@@ -9,7 +9,7 @@ This project does **not** fork or patch ManimGX's rendering engine. It installs 
 1. Open [`colab/ManimGX_Colab.ipynb`](colab/ManimGX_Colab.ipynb) in Google Colab.
 2. Select **Runtime → Change runtime type → T4 GPU** (or another supported NVIDIA GPU).
 3. Run the notebook cells in order. The GPU guard must report `Vulkan`, `DiscreteGpu`, and the NVIDIA adapter before you render.
-4. Edit the example scene or use your own. The defaults remain 1920×1080 at 60 fps and the official medium x264 preset.
+4. Edit the example scene or use your own. The Colab speed profile uses 1920×1080 at 60 fps and x264 `ultrafast` (CRF 23). This renders quicker but creates larger files; use `--preset medium` when smaller files matter more than speed.
 
 The current profile expects the NVIDIA GLX/EGL libraries already exposed by a Colab GPU runtime. It creates temporary Vulkan/EGL manifests in `/content`; it does not replace the host driver. On a CPU runtime or if those libraries are missing, the guard stops rather than reporting a CPU render as a GPU run.
 
@@ -22,7 +22,7 @@ For repeated scenes, upload `colab/render_batch.py` and the scene files to `/con
 ```sh
 python /content/render_batch.py \
   /content/scene_a.py:SceneA /content/scene_b.py:SceneB \
-  --resolution 1920x1080 --fps 60 --preset medium
+  --resolution 1920x1080 --fps 60 --preset ultrafast
 ```
 
 This reuses the process-wide wgpu device and pipeline caches, avoiding one GPU initialization per scene and avoiding multiple processes contending for one GPU. It writes MP4s and `render-batch.json`. Unlike the official `manimgx render` CLI, it does not generate storyboards or layout reports; use that CLI when those QA artifacts are needed.

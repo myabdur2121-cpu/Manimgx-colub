@@ -251,7 +251,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     bench.add_argument("--width", type=int, default=1920)
     bench.add_argument("--height", type=int, default=1080)
     bench.add_argument("--fps", type=int, default=60)
-    bench.add_argument("--preset", default="medium")
+    bench.add_argument("--preset", default="ultrafast")
     bench.add_argument("--output-dir", type=Path, default=Path("/content/manimgx-benchmark"))
     args = parser.parse_args(argv)
 
