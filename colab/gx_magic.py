@@ -124,6 +124,45 @@ def _env() -> dict:
 
 
 
+_GX_LAUNCHER = """#!/usr/bin/env python3
+\"\"\"manimgx launcher installed by gx_magic: `render` gets the ManimCE-style
+experience (per-animation progress bars, trimmed error panels); every other
+subcommand — and `render --classic` — is the original CLI, untouched.\"\"\"
+import sys
+sys.path.insert(0, {colab_dir!r})
+argv = sys.argv[1:]
+if argv and argv[0] == "render" and "--classic" not in argv:
+    import gx_shell
+    sys.exit(gx_shell.main(argv[1:]))
+if argv and argv[0] == "render":
+    argv = [a for a in argv if a != "--classic"]
+    sys.argv = [sys.argv[0], "render"] + argv[1:]
+from manimgx.cli import main
+sys.exit(main())
+"""
+
+
+def _install_shell_command(quiet: bool = False):
+    """Put the CE-style `manimgx` launcher on PATH (original CLI kept
+    reachable: every non-render subcommand, and `render --classic`)."""
+    import stat
+    colab_dir = str(Path(__file__).resolve().parent)
+    script = _GX_LAUNCHER.format(colab_dir=colab_dir)
+    for directory in ("/usr/local/bin", str(Path.home() / ".local/bin")):
+        target = Path(directory) / "manimgx"
+        try:
+            Path(directory).mkdir(parents=True, exist_ok=True)
+            target.write_text(script)
+            target.chmod(target.stat().st_mode | stat.S_IEXEC
+                         | stat.S_IXGRP | stat.S_IXOTH)
+        except OSError:
+            continue
+        return target
+    if not quiet:
+        print("⚠️ could not place the manimgx launcher on PATH")
+    return None
+
+
 class _ProgressCard:
     """Live progress readout while a render runs: a notebook display handle
     updated in place (green bar, frames, it/s, ETA), or carriage-return
@@ -203,14 +242,23 @@ import manimgx as m
 m.config.pixel_width = job["w"]
 m.config.pixel_height = job["h"]
 m.config.frame_rate = job["fps"]
+sys.path.insert(0, job["colab_dir"])
+import gx_shell
+def _user_fail(error):
+    print(json.dumps({"ok": False, "user_error":
+        gx_shell.user_error_from_exception(error, job["cell"])}), flush=True)
+    sys.exit(3)
 ns = {"__name__": "manimgx_progress"}
-exec(compile(open(job["cell"]).read(), "<manimgx cell>", "exec"), ns)
-cls = ns[job["scene"]]
+try:
+    exec(compile(open(job["cell"]).read(), job["cell"], "exec"), ns)
+    cls = ns[job["scene"]]
+except BaseException as error:
+    _user_fail(error)
 total = None
 try:
     total = cls().render(None).frame_count
-except Exception:
-    pass
+except BaseException as error:
+    _user_fail(error)
 print(json.dumps({"total": total}), flush=True)
 last = [0.0]
 seen = [0]
@@ -224,10 +272,8 @@ t0 = time.time()
 try:
     cls().render(video=job["out"], preset=job["preset"], crf=job["crf"],
                  frames=sink)
-except Exception as error:
-    print(json.dumps({"ok": False, "error": (f"{type(error).__name__}: "
-                                             f"{error}")[:1500]}), flush=True)
-    sys.exit(1)
+except BaseException as error:
+    _user_fail(error)
 print(json.dumps({"ok": True, "seconds": round(time.time() - t0, 2),
                   "frames": seen[0]}), flush=True)
 """
@@ -239,7 +285,8 @@ def _progress_render(scene_file, scene, opts, out, env):
     w, h = (int(v) for v in opts["resolution"].split("x"))
     job = {"cell": str(scene_file), "scene": scene, "out": str(out),
            "w": w, "h": h, "fps": opts["fps"], "preset": opts["preset"],
-           "crf": opts["crf"]}
+           "crf": opts["crf"],
+           "colab_dir": str(Path(__file__).resolve().parent)}
     runner = WORK / "progress_runner.py"
     runner.write_text(_PROGRESS_RUNNER)
     job_file = WORK / ("job_" + hashlib.sha1(
@@ -267,6 +314,8 @@ def _progress_render(scene_file, scene, opts, out, env):
     stderr_tail = (proc.stderr.read() or "")[-1500:]
     proc.wait()
     card.close()
+    if result is not None and result.get("user_error"):
+        return False, result["user_error"]
     if (result is None or not result.get("ok") or not out.exists()
             or out.stat().st_size == 0):
         return False, (result or {}).get("error") or stderr_tail or "no output"
@@ -805,6 +854,11 @@ def manimgx_cell(line: str, cell: str) -> None:
         else:
             print(msg)
         return
+    if isinstance(note, dict):   # the user's scene code raised
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import gx_shell
+        gx_shell.print_user_error(note)
+        return
     print("⚠️ progress render failed — falling back to the CLI: "
           + str(note)[:300])
 
@@ -913,8 +967,12 @@ def setup(require_gpu: bool = True, _register: bool = True):
         for key_ in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES",
                      "__EGL_VENDOR_LIBRARY_FILENAMES", "LD_LIBRARY_PATH"):
             os.environ[key_] = env_shell[key_]
+        launcher = _install_shell_command()
         print("✅ %%manimgx ready — quality flags -ql/-qm/-qh/-qk, live "
-              "progress bar, cache, inline display, %manimgx_download, "
-              "%manimgx_plugins, %manimgx_status, %manimgx_warm · shell: "
-              "!manimgx render scene.py Scene works too")
+              "progress bar, CE-style errors, cache, inline display, "
+              "%manimgx_download, %manimgx_plugins, %manimgx_status, "
+              "%manimgx_warm")
+        if launcher is not None:
+            print("🖥️ shell command ready: !manimgx render scene.py Scene "
+                  "(CE-style bars; --classic for the original renderer)")
     return _state["adapter"]
