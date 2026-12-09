@@ -308,11 +308,20 @@ def main(argv: list[str] | None = None) -> int:
         print_user_error(user_error_from_exception(error, scene_path))
         return 1
 
-    if args.image:
+    if args.image or not schedule:
+        # -s asked for a PNG; a play-less (static) scene gets one
+        # automatically too — ManimCE does the same instead of writing
+        # a zero-frame video.
         import time
         started = time.time()
         output = args.output or os.path.join(
             os.path.dirname(scene_path) or ".", f"{scene_name}.png")
+        if not output.endswith(".png"):
+            output = os.path.splitext(output)[0] + ".png"
+        if not args.image:
+            print("💡 Static scene (no animations) — add self.play(...) "
+                  "or self.wait(2) for a video; saving the last frame "
+                  "as a PNG (like -s).")
         grabbed = []
 
         def grab(frame):

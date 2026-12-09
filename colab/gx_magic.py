@@ -269,6 +269,9 @@ try:
     total = cls().render(None, plays=_plan).frame_count
 except BaseException as error:
     _user_fail(error)
+if not schedule:
+    print(json.dumps({"static": True}), flush=True)
+    sys.exit(0)
 print(json.dumps({"total": total, "schedule": schedule}), flush=True)
 last = [0.0]
 seen = [0]
@@ -357,6 +360,44 @@ def _image_render(scene_file, scene, opts, out, env):
     return True, f"engine: {result['seconds']}s"
 
 
+_STATIC_TIP = ("💡 Static scene (no animations) — add self.play(...) or "
+               "self.wait(2) for a video.")
+
+
+def _image_flow(cell, scene, opts, key, tip: str = "") -> None:
+    """Render the scene's last frame to PNG and show it: the -s path,
+    and the automatic fallback for play-less static scenes."""
+    out = WORK / f"{scene}.png"
+    cached = CACHE / f"{key}.png"
+    scene_file = WORK / f"cell_{key}.py"
+    scene_file.write_text(cell)
+    env = _env()
+    t0 = time.time()
+    ok, note = _image_render(scene_file, scene, opts, out, env)
+    wall = time.time() - t0
+    if ok:
+        _state["last_output"] = out
+        _state["renders"] += 1
+        if opts["cache"]:
+            shutil.copyfile(out, cached)
+        msg = (f"🖼️ {scene} — last frame in {wall:.1f}s ({note}) · "
+               f"{opts['resolution']} PNG · "
+               f"{out.stat().st_size/1048576:.2f} MB")
+        if opts["display"]:
+            _display_image(out, msg if not _quiet(opts) else "")
+        elif not _quiet(opts):
+            print(msg)
+        if tip:
+            print(tip)   # a warning: shown even at -v WARNING
+        return
+    if isinstance(note, dict):   # the user's scene code raised
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import gx_shell
+        gx_shell.print_user_error(note)
+        return
+    print(f"❌ image render failed after {wall:.1f}s: " + str(note)[:1500])
+
+
 def _quiet(opts) -> bool:
     """CE semantics: at -v WARNING and above the info lines go silent."""
     levels = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
@@ -410,12 +451,17 @@ def _progress_render(scene_file, scene, opts, out, env):
                                   msg.get("schedule"))
         elif "done" in msg and bars is not None:
             bars.update(msg["done"])
+        elif "static" in msg:
+            result = msg
+            break
         elif "ok" in msg:
             result = msg
     stderr_tail = (proc.stderr.read() or "")[-1500:]
     proc.wait()
     if bars is not None:
         bars.close()
+    if result is not None and result.get("static"):
+        return False, "__static__"
     if result is not None and result.get("user_error"):
         return False, result["user_error"]
     if (result is None or not result.get("ok") or not out.exists()
@@ -803,6 +849,10 @@ for line in sys.stdin:
             total = ns[job["scene"]]().render(None, plays=_plan).frame_count
         except Exception:
             schedule = []
+        if total is not None and not schedule:
+            print(json.dumps({"ok": False, "error": "__static__"}),
+                  flush=True)
+            continue
         print(json.dumps({"total": total, "schedule": schedule}),
               flush=True)
         last = [0.0]
@@ -888,6 +938,8 @@ def _warm_render(cell: str, scene: str, opts: dict,
             bars.close()
         _warm_stop()
         return False, f"warm worker failed ({error}) — falling back to CLI"
+    if result.get("error") == "__static__":
+        return False, "__static__"
     if not result.get("ok"):
         return False, f"warm render error: {result.get('error')}"
     _state["warm_served"] = _state.get("warm_served", 0) + 1
@@ -930,6 +982,23 @@ def manimgx_cell(line: str, cell: str) -> None:
 
     key = _cache_key(cell, opts, scene)
     cached = CACHE / f"{key}.{ext}"
+    if opts["cache"] and not opts["image"]:
+        cached_png = CACHE / f"{key}.png"
+        if cached_png.exists() and not cached.exists():
+            # this cell proved static earlier — replay its PNG
+            out = WORK / f"{scene}.png"
+            shutil.copyfile(cached_png, out)
+            _state["last_output"] = out
+            _state["cache_hits"] += 1
+            note = ("" if _quiet(opts) else
+                    "♻️ cache replay — static scene PNG (source and "
+                    "settings unchanged)")
+            if opts["display"]:
+                _display_image(out, note)
+            elif note:
+                print(note)
+            print(_STATIC_TIP)
+            return
     if opts["cache"] and cached.exists():
         t0 = time.time()
         shutil.copyfile(cached, out)
@@ -943,32 +1012,7 @@ def manimgx_cell(line: str, cell: str) -> None:
         return
 
     if opts["image"]:
-        scene_file = WORK / f"cell_{key}.py"
-        scene_file.write_text(cell)
-        env = _env()
-        t0 = time.time()
-        ok, note = _image_render(scene_file, scene, opts, out, env)
-        wall = time.time() - t0
-        if ok:
-            _state["last_output"] = out
-            _state["renders"] += 1
-            if opts["cache"]:
-                shutil.copyfile(out, cached)
-            msg = (f"🖼️ {scene} — last frame in {wall:.1f}s ({note}) · "
-                   f"{opts['resolution']} PNG · "
-                   f"{out.stat().st_size/1048576:.2f} MB")
-            if opts["display"]:
-                _display_image(out, msg if not _quiet(opts) else "")
-            elif not _quiet(opts):
-                print(msg)
-            return
-        if isinstance(note, dict):   # the user's scene code raised
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            import gx_shell
-            gx_shell.print_user_error(note)
-            return
-        print(f"❌ image render failed after {wall:.1f}s: "
-              + str(note)[:1500])
+        _image_flow(cell, scene, opts, key)
         return
 
     if opts["append"]:
@@ -1031,6 +1075,9 @@ def manimgx_cell(line: str, cell: str) -> None:
             elif not _quiet(opts):
                 print(msg)
             return
+        if note == "__static__":
+            _image_flow(cell, scene, opts, key, tip=_STATIC_TIP)
+            return
         print(f"⚠️ {note}")
 
     scene_file = WORK / f"cell_{key}.py"
@@ -1057,6 +1104,9 @@ def manimgx_cell(line: str, cell: str) -> None:
             _display_video(out, msg if not _quiet(opts) else "")
         elif not _quiet(opts):
             print(msg)
+        return
+    if note == "__static__":
+        _image_flow(cell, scene, opts, key, tip=_STATIC_TIP)
         return
     if isinstance(note, dict):   # the user's scene code raised
         sys.path.insert(0, str(Path(__file__).resolve().parent))
