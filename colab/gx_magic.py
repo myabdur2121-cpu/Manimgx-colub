@@ -55,9 +55,21 @@ WHAT IT COVERS (and what it honestly cannot)
                     Surface 4K60: 13.9s vs 27.2s on T4). For scenes
                     that render in a few seconds, a full render is
                     faster than the ~1s subprocess overhead.
-    NOT covered     warm resident worker, pretty error reports — those
-                    live inside manimgl's render loop and have no
-                    ManimGX equivalent yet.
+    warm worker     %manimgx_warm on — a persistent subprocess keeps the
+                    wgpu device and pipeline caches hot: on a T4 a small
+                    scene re-renders in 0.03-0.45 s warm vs ~0.9 s via a
+                    fresh CLI process (first warm render pays ~2 s init).
+                    Output verified bit-identical to the CLI (framemd5).
+                    Auto-restarts when the fast-updates flag or plugin
+                    paths change; crashes fall back to the CLI. The
+                    worker lives outside the kernel, so the notebook
+                    process never holds the GPU.
+    NOT covered     pretty error reports — those live inside manimgl's
+                    render loop and have no ManimGX equivalent yet.
+                    NVENC encoding was measured and REJECTED: piping raw
+                    4K RGBA to ffmpeg costs more than it saves (34 s vs
+                    21.8 s native x264 on T4); zero-copy NVENC needs
+                    engine support.
 """
 
 from __future__ import annotations
@@ -383,6 +395,116 @@ def _append_render(cell: str, scene: str, opts: dict, prev_video: Path,
                   f"tail {result['tail']}f drawn")
 
 
+# ── warm resident worker ──────────────────────────────────────────────────
+# One persistent subprocess keeps the wgpu device and pipeline caches hot:
+# measured on a T4, a small scene re-renders in 0.03-0.45 s warm vs ~0.9 s
+# through a fresh CLI process (first warm render pays ~1.8 s engine init).
+# Output verified bit-identical to the CLI (framemd5). The worker is its own
+# process, so the notebook kernel never holds the GPU.
+_WARM_WORKER = r'''
+import json, sys, time
+import manimgx as m
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        job = json.loads(line)
+        m.config.pixel_width = job["w"]
+        m.config.pixel_height = job["h"]
+        m.config.frame_rate = job["fps"]
+        ns = {"__name__": "manimgx_warm"}
+        exec(compile(job["src"], "<%%manimgx warm>", "exec"), ns)
+        t0 = time.time()
+        ns[job["scene"]]().render(video=job["out"], preset=job["preset"],
+                                  crf=job["crf"])
+        print(json.dumps({"ok": True, "seconds": round(time.time() - t0, 3)}),
+              flush=True)
+    except Exception as error:
+        print(json.dumps({"ok": False, "error": f"{type(error).__name__}: "
+                                                f"{error}"[:500]}), flush=True)
+'''
+
+
+def _warm_stop() -> None:
+    proc = _state.get("warm")
+    if proc is not None:
+        try:
+            proc.stdin.close()
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+    _state["warm"] = None
+
+
+def _warm_start(fast_updates: bool) -> None:
+    _warm_stop()
+    WORK.mkdir(parents=True, exist_ok=True)
+    worker = WORK / "warm_worker.py"
+    worker.write_text(_WARM_WORKER)
+    env = _env()
+    env.pop("MANIMGX_EXPERIMENTAL_FAST_UPDATES", None)
+    if fast_updates:
+        env["MANIMGX_EXPERIMENTAL_FAST_UPDATES"] = "1"
+    _state["warm"] = subprocess.Popen(
+        [sys.executable, str(worker)], stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, bufsize=1, env=env, cwd=str(WORK))
+    _state["warm_fast"] = fast_updates
+    _state["warm_served"] = 0
+
+
+def _warm_render(cell: str, scene: str, opts: dict,
+                 out: Path) -> tuple[bool, str]:
+    """Render through the resident worker. (ok, note-or-error)."""
+    if opts["fast_updates"] != _state.get("warm_fast"):
+        print("♨️ restarting warm worker (fast-updates flag changed)")
+        _warm_start(opts["fast_updates"])
+    proc = _state["warm"]
+    w, h = (int(v) for v in opts["resolution"].split("x"))
+    job = json.dumps({"src": cell, "scene": scene, "w": w, "h": h,
+                      "fps": opts["fps"], "preset": opts["preset"],
+                      "crf": opts["crf"], "out": str(out)})
+    try:
+        proc.stdin.write(job + "\n")
+        proc.stdin.flush()
+        reply = proc.stdout.readline()
+        if not reply:
+            raise RuntimeError("worker exited")
+        result = json.loads(reply)
+    except Exception as error:
+        _warm_stop()
+        return False, f"warm worker failed ({error}) — falling back to CLI"
+    if not result.get("ok"):
+        return False, f"warm render error: {result.get('error')}"
+    _state["warm_served"] = _state.get("warm_served", 0) + 1
+    return True, f"engine: {result['seconds']}s warm"
+
+
+def manimgx_warm(line: str) -> None:
+    arg = line.strip().split()
+    cmd = arg[0] if arg else "status"
+    if cmd == "on":
+        _warm_start("--fast-updates" in arg)
+        print("♨️ warm worker started — first render pays ~2 s engine "
+              "init, then small renders are near-instant (T4: 0.03-0.45 s "
+              "vs ~0.9 s cold; output verified bit-identical to the CLI). "
+              "%manimgx_warm off to stop.")
+    elif cmd == "off":
+        _warm_stop()
+        print("warm worker stopped")
+    elif cmd == "status":
+        proc = _state.get("warm")
+        alive = proc is not None and proc.poll() is None
+        print(f"warm worker: {'running' if alive else 'off'}"
+              + (f", served {_state.get('warm_served', 0)} renders, "
+                 f"fast-updates={'on' if _state.get('warm_fast') else 'off'}"
+                 if alive else ""))
+    else:
+        print("usage: %manimgx_warm [on [--fast-updates] | off | status]")
+
+
 def manimgx_cell(line: str, cell: str) -> None:
     opts = _parse_line(line)
     scene = _find_scene(cell, opts["scene"])
@@ -447,6 +569,27 @@ def manimgx_cell(line: str, cell: str) -> None:
             print(f"⚠️ --append fell back to a full render ({wall:.1f}s "
                   f"spent): {note}")
 
+    warm_proc = _state.get("warm")
+    if warm_proc is not None and warm_proc.poll() is None:
+        t0 = time.time()
+        ok, note = _warm_render(cell, scene, opts, out)
+        wall = time.time() - t0
+        if ok and out.exists() and out.stat().st_size > 0:
+            _state["last_output"] = out
+            _state["renders"] += 1
+            if opts["cache"]:
+                shutil.copyfile(out, cached)
+                _update_lineage(opts, scene, key, out, cell)
+            msg = (f"♨️ {scene} — {wall:.1f}s wall ({note}) · "
+                   f"{opts['resolution']} {opts['fps']}fps {opts['preset']} "
+                   f"crf{opts['crf']:g} · {out.stat().st_size/1048576:.1f} MB")
+            if opts["display"]:
+                _display_video(out, msg)
+            else:
+                print(msg)
+            return
+        print(f"⚠️ {note}")
+
     scene_file = WORK / f"cell_{key}.py"
     scene_file.write_text(cell)
     cmd = [diagnostics._manimgx_command(), "render", str(scene_file), scene,
@@ -510,9 +653,15 @@ def manimgx_plugins(line: str) -> None:
         print("plugin paths:", _state["plugins"],
               "\n(note: ManimGX uses the CE-style API — ManimGL plugins "
               "are not compatible)")
+        if _state.get("warm") is not None:
+            print("♨️ restarting warm worker to pick up the plugin path")
+            _warm_start(bool(_state.get("warm_fast")))
     elif parts[0] == "clear":
         _state["plugins"] = []
         print("plugin paths cleared")
+        if _state.get("warm") is not None:
+            print("♨️ restarting warm worker")
+            _warm_start(bool(_state.get("warm_fast")))
     else:
         print("usage: %manimgx_plugins [list | add PATH | clear]")
 
@@ -530,6 +679,9 @@ def manimgx_status(line: str) -> None:
           f"{sum(e.stat().st_size for e in entries)/1048576:.1f} MB "
           f"in {CACHE}")
     print(f"plugins   : {_state['plugins'] or '(none)'}")
+    proc = _state.get("warm")
+    alive = proc is not None and proc.poll() is None
+    print(f"warm      : {'running (%d served)' % _state.get('warm_served', 0) if alive else 'off'}")
     print(f"last MP4  : {_state['last_output'] or '(none)'}")
 
 
@@ -544,7 +696,8 @@ def setup(require_gpu: bool = True, _register: bool = True):
         ip.register_magic_function(manimgx_download, "line", "manimgx_download")
         ip.register_magic_function(manimgx_plugins, "line", "manimgx_plugins")
         ip.register_magic_function(manimgx_status, "line", "manimgx_status")
+        ip.register_magic_function(manimgx_warm, "line", "manimgx_warm")
         print("✅ %%manimgx ready — quality flags -ql/-qm/-qh/-qk, cache, "
               "inline display, %manimgx_download, %manimgx_plugins, "
-              "%manimgx_status")
+              "%manimgx_status, %manimgx_warm")
     return _state["adapter"]

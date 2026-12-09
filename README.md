@@ -51,6 +51,7 @@ class MyScene(m.Scene):
 | guard | refuses to call a CPU adapter a GPU run; `--cpu` renders on llvmpipe deliberately |
 | status | `%manimgx_status` — adapter, cache size, render counts |
 | append (experimental) | `--append` — partial-scene cache: see below |
+| warm worker | `%manimgx_warm on` — resident engine process; on a T4 a small scene re-renders in **0.03–0.45 s warm vs ~0.9 s cold** (first warm render pays ~2 s init); output verified bit-identical to the CLI (framemd5); auto-restarts on flag/plugin changes; crashes fall back to the CLI |
 
 Verified on a Colab T4: fresh render + inline embed, cache replay, quality
 flags, resolution/fps overrides, plugin import inside a scene, and the

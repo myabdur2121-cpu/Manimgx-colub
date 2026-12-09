@@ -136,3 +136,37 @@ Process isolation: an in-process engine left resident in the kernel slowed
 the next CLI render from ~109 s to 362.9 s (same scene, same session); the
 shipped implementation therefore renders in a throwaway subprocess, after
 which a CLI render measured normal (2.6 s on the pollution probe).
+
+## Warm resident worker + NVENC probe (2026-12-12, one T4 session)
+
+### Where the time goes at 4K
+
+`Film.export` on the 96×96 Surface 4K60 scene (ultrafast, crf 23): wall
+21.8–27.9 s, of which **x264 21.0–21.9 s** — the CPU encoder is ~96 % of
+the critical path on Colab's 2 vCPUs. Pure draw+readback (FrameSink,
+pixels asked, nothing encoded): **12.8 s** (stable across two runs).
+
+### NVENC via FrameSink: measured and REJECTED
+
+h264_nvenc accepts `rgba` input directly, so no CPU colour conversion is
+needed — but piping 601 raw 4K frames (~20 GB) through stdin still costs
+more than it saves: nvenc p4 34.3 s, p1 33.9 s, sink+libx264 52.2 s, vs
+**21.8 s native**. The transport, not the encoder, is the wall; zero-copy
+NVENC (GPU memory → encoder) is only possible inside the engine. Noted as
+follow-up context for upstream issue academa-labs/manimgx#117.
+
+### Warm resident worker: shipped as `%manimgx_warm`
+
+One persistent process keeps the wgpu device and pipeline caches hot:
+
+| render | cold CLI | warm (2nd+) |
+|---|---|---|
+| small scene, 854×480@15 (direct API loop) | 0.81–0.83 s | **0.03 s** |
+| small scene via `%%manimgx` magic (T4) | 0.79 s | **0.05 s** |
+| resolution switch ql→qm→ql in one process | — | 0.08–0.45 s, metadata correct |
+
+First warm render pays ~1.8 s engine init. Warm output vs CLI output:
+**framemd5 IDENTICAL** (bit-exact). The worker runs outside the notebook
+kernel; with warm on, renders route through it, so the kernel never holds
+the GPU and the resident-engine contention documented in the `--append`
+section does not apply.
