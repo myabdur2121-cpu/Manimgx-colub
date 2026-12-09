@@ -123,6 +123,156 @@ def _env() -> dict:
     return env
 
 
+
+class _ProgressCard:
+    """Live progress readout while a render runs: a notebook display handle
+    updated in place (green bar, frames, it/s, ETA), or carriage-return
+    stdout lines outside a notebook."""
+
+    def __init__(self, scene: str, opts: dict) -> None:
+        self.scene = scene
+        self.res = opts["resolution"]
+        self.fps = opts["fps"]
+        self.total = None
+        self.t0 = time.time()
+        self.handle = None
+        try:
+            from IPython import get_ipython
+            from IPython.display import HTML, display
+            if get_ipython() is not None:
+                self.handle = display(HTML(self._html(0)), display_id=True)
+        except Exception:
+            self.handle = None
+
+    def _text(self, done: int) -> str:
+        elapsed = time.time() - self.t0
+        ips = done / elapsed if elapsed > 0 else 0.0
+        if self.total:
+            pct = min(100, round(100 * done / self.total))
+            eta = (self.total - done) / ips if ips > 0 else 0.0
+            frames = f"{done}/{self.total} frames ({pct}%)"
+            eta_txt = f" · ETA {int(eta // 60):02d}:{int(eta % 60):02d}"
+        else:
+            frames = f"{done} frames"
+            eta_txt = ""
+        return (f"▶ {self.scene} · {self.res} {self.fps}fps · "
+                f"{frames} · {ips:.1f} it/s{eta_txt} · "
+                f"elapsed {elapsed:.1f}s")
+
+    def _html(self, done: int) -> str:
+        bar = ""
+        if self.total:
+            pct = min(100.0, 100.0 * done / max(1, self.total))
+            bar = ("<div style='background:#8884;border-radius:4px;height:6px;"
+                   "margin-top:4px;max-width:560px'>"
+                   f"<div style='width:{pct:.1f}%;height:6px;border-radius:4px;"
+                   "background:#4caf50'></div></div>")
+        return ("<div style='font-family:monospace;font-size:13px'>"
+                + self._text(done) + bar + "</div>")
+
+    def update(self, done: int) -> None:
+        if self.handle is not None:
+            try:
+                from IPython.display import HTML
+                self.handle.update(HTML(self._html(done)))
+                return
+            except Exception:
+                pass
+        print("\r" + self._text(done), end="", flush=True)
+
+    def close(self) -> None:
+        if self.handle is not None:
+            try:
+                from IPython.display import HTML
+                self.handle.update(HTML(""))
+                return
+            except Exception:
+                pass
+        print("\r" + " " * 110 + "\r", end="", flush=True)
+
+
+# The progress render runs in a SUBPROCESS for the same reason as --append:
+# the engine must not stay resident in the kernel. The driver first counts
+# the frames without drawing anything (a dry pass costs ~0.01 s), then
+# renders for real with a no-pixel frame sink (measured zero overhead)
+# whose ticks feed the live progress card.
+_PROGRESS_RUNNER = r"""
+import json, sys, time
+job = json.load(open(sys.argv[1]))
+import manimgx as m
+m.config.pixel_width = job["w"]
+m.config.pixel_height = job["h"]
+m.config.frame_rate = job["fps"]
+ns = {"__name__": "manimgx_progress"}
+exec(compile(open(job["cell"]).read(), "<manimgx cell>", "exec"), ns)
+cls = ns[job["scene"]]
+total = None
+try:
+    total = cls().render(None).frame_count
+except Exception:
+    pass
+print(json.dumps({"total": total}), flush=True)
+last = [0.0]
+seen = [0]
+def sink(fr):
+    seen[0] = fr.index + fr.repeat
+    now = time.time()
+    if now - last[0] >= 0.25:
+        last[0] = now
+        print(json.dumps({"done": seen[0]}), flush=True)
+t0 = time.time()
+try:
+    cls().render(video=job["out"], preset=job["preset"], crf=job["crf"],
+                 frames=sink)
+except Exception as error:
+    print(json.dumps({"ok": False, "error": (f"{type(error).__name__}: "
+                                             f"{error}")[:1500]}), flush=True)
+    sys.exit(1)
+print(json.dumps({"ok": True, "seconds": round(time.time() - t0, 2),
+                  "frames": seen[0]}), flush=True)
+"""
+
+
+def _progress_render(scene_file, scene, opts, out, env):
+    """Cold render through the Python API with a live progress bar.
+    Returns (ok, note); on failure the caller falls back to the CLI."""
+    w, h = (int(v) for v in opts["resolution"].split("x"))
+    job = {"cell": str(scene_file), "scene": scene, "out": str(out),
+           "w": w, "h": h, "fps": opts["fps"], "preset": opts["preset"],
+           "crf": opts["crf"]}
+    runner = WORK / "progress_runner.py"
+    runner.write_text(_PROGRESS_RUNNER)
+    job_file = WORK / ("job_" + hashlib.sha1(
+        scene.encode()).hexdigest()[:8] + ".json")
+    job_file.write_text(json.dumps(job))
+    card = _ProgressCard(scene, opts)
+    proc = subprocess.Popen([sys.executable, str(runner), str(job_file)],
+                            env=env, cwd=str(WORK), stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    result = None
+    for line in proc.stdout:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if msg.get("total"):
+            card.total = msg["total"]
+        elif "done" in msg:
+            card.update(msg["done"])
+        elif "ok" in msg:
+            result = msg
+    stderr_tail = (proc.stderr.read() or "")[-1500:]
+    proc.wait()
+    card.close()
+    if (result is None or not result.get("ok") or not out.exists()
+            or out.stat().st_size == 0):
+        return False, (result or {}).get("error") or stderr_tail or "no output"
+    return True, f"engine: {result['seconds']}s"
+
+
 def _parse_line(line: str) -> dict:
     opts = {"resolution": "1280x720", "fps": 30, "preset": "ultrafast",
             "crf": 23.0, "fast_updates": False, "cache": True,
@@ -430,9 +580,23 @@ for line in sys.stdin:
         m.config.frame_rate = job["fps"]
         ns = {"__name__": "manimgx_warm"}
         exec(compile(job["src"], "<%%manimgx warm>", "exec"), ns)
+        total = None
+        try:
+            total = ns[job["scene"]]().render(None).frame_count
+        except Exception:
+            pass
+        print(json.dumps({"total": total}), flush=True)
+        last = [0.0]
+        seen = [0]
+        def sink(fr):
+            seen[0] = fr.index + fr.repeat
+            now = time.time()
+            if now - last[0] >= 0.25:
+                last[0] = now
+                print(json.dumps({"prog": seen[0]}), flush=True)
         t0 = time.time()
         ns[job["scene"]]().render(video=job["out"], preset=job["preset"],
-                                  crf=job["crf"])
+                                  crf=job["crf"], frames=sink)
         print(json.dumps({"ok": True, "seconds": round(time.time() - t0, 3)}),
               flush=True)
     except Exception as error:
@@ -480,14 +644,26 @@ def _warm_render(cell: str, scene: str, opts: dict,
     job = json.dumps({"src": cell, "scene": scene, "w": w, "h": h,
                       "fps": opts["fps"], "preset": opts["preset"],
                       "crf": opts["crf"], "out": str(out)})
+    card = _ProgressCard(scene, opts)
     try:
         proc.stdin.write(job + "\n")
         proc.stdin.flush()
-        reply = proc.stdout.readline()
-        if not reply:
-            raise RuntimeError("worker exited")
-        result = json.loads(reply)
+        result = None
+        while True:
+            reply = proc.stdout.readline()
+            if not reply:
+                raise RuntimeError("worker exited")
+            msg = json.loads(reply)
+            if msg.get("total"):
+                card.total = msg["total"]
+            elif "prog" in msg:
+                card.update(msg["prog"])
+            elif "ok" in msg:
+                result = msg
+                break
+        card.close()
     except Exception as error:
+        card.close()
         _warm_stop()
         return False, f"warm worker failed ({error}) — falling back to CLI"
     if not result.get("ok"):
@@ -606,14 +782,36 @@ def manimgx_cell(line: str, cell: str) -> None:
 
     scene_file = WORK / f"cell_{key}.py"
     scene_file.write_text(cell)
-    cmd = [diagnostics._manimgx_command(), "render", str(scene_file), scene,
-           "--resolution", opts["resolution"], "--fps", str(opts["fps"]),
-           "--preset", opts["preset"], "--crf", str(opts["crf"]),
-           "--output", str(out)]
     env = _env()
     env.pop("MANIMGX_EXPERIMENTAL_FAST_UPDATES", None)
     if opts["fast_updates"]:
         env["MANIMGX_EXPERIMENTAL_FAST_UPDATES"] = "1"
+
+    t0 = time.time()
+    ok, note = _progress_render(scene_file, scene, opts, out, env)
+    wall = time.time() - t0
+    if ok:
+        _state["last_output"] = out
+        _state["renders"] += 1
+        if opts["cache"]:
+            shutil.copyfile(out, cached)
+            _update_lineage(opts, scene, key, out, cell)
+        msg = (f"✅ {scene} — {wall:.1f}s wall ({note}) · "
+               f"{opts['resolution']} {opts['fps']}fps {opts['preset']} "
+               f"crf{opts['crf']:g} · {out.stat().st_size/1048576:.1f} MB"
+               + (" · fast-updates" if opts["fast_updates"] else ""))
+        if opts["display"]:
+            _display_video(out, msg)
+        else:
+            print(msg)
+        return
+    print("⚠️ progress render failed — falling back to the CLI: "
+          + str(note)[:300])
+
+    cmd = [diagnostics._manimgx_command(), "render", str(scene_file), scene,
+           "--resolution", opts["resolution"], "--fps", str(opts["fps"]),
+           "--preset", opts["preset"], "--crf", str(opts["crf"]),
+           "--output", str(out)]
 
     t0 = time.time()
     proc = subprocess.run(cmd, capture_output=True, text=True, env=env,
@@ -711,7 +909,12 @@ def setup(require_gpu: bool = True, _register: bool = True):
         ip.register_magic_function(manimgx_plugins, "line", "manimgx_plugins")
         ip.register_magic_function(manimgx_status, "line", "manimgx_status")
         ip.register_magic_function(manimgx_warm, "line", "manimgx_warm")
-        print("✅ %%manimgx ready — quality flags -ql/-qm/-qh/-qk, cache, "
-              "inline display, %manimgx_download, %manimgx_plugins, "
-              "%manimgx_status, %manimgx_warm")
+        env_shell = _env()
+        for key_ in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES",
+                     "__EGL_VENDOR_LIBRARY_FILENAMES", "LD_LIBRARY_PATH"):
+            os.environ[key_] = env_shell[key_]
+        print("✅ %%manimgx ready — quality flags -ql/-qm/-qh/-qk, live "
+              "progress bar, cache, inline display, %manimgx_download, "
+              "%manimgx_plugins, %manimgx_status, %manimgx_warm · shell: "
+              "!manimgx render scene.py Scene works too")
     return _state["adapter"]
