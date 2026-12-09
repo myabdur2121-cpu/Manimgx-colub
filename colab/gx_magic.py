@@ -97,7 +97,13 @@ QUALITY = {
     "-ql": ("854x480", 15),
     "-qm": ("1280x720", 30),
     "-qh": ("1920x1080", 60),
+    "-qp": ("2560x1440", 60),
     "-qk": ("3840x2160", 60),
+    # 9:16 vertical (Shorts / Reels), same ladder as manimgl-colab
+    "-sql": ("480x854", 15),
+    "-sqm": ("720x1280", 30),
+    "-sqh": ("1080x1920", 60),
+    "-sqk": ("2160x3840", 60),
 }
 _state: dict = {"adapter": None, "plugins": [], "last_output": None,
                 "renders": 0, "cache_hits": 0}
@@ -283,6 +289,74 @@ print(json.dumps({"ok": True, "seconds": round(time.time() - t0, 2),
 """
 
 
+_IMAGE_RUNNER = r"""
+import json, sys, time
+job = json.load(open(sys.argv[1]))
+import manimgx as m
+m.config.pixel_width = job["w"]
+m.config.pixel_height = job["h"]
+m.config.frame_rate = job["fps"]
+sys.path.insert(0, job["colab_dir"])
+import gx_shell
+def _user_fail(error):
+    print(json.dumps({"ok": False, "user_error":
+        gx_shell.user_error_from_exception(error, job["cell"])}), flush=True)
+    sys.exit(3)
+ns = {"__name__": "manimgx_image"}
+try:
+    exec(compile(open(job["cell"]).read(), job["cell"], "exec"), ns)
+    cls = ns[job["scene"]]
+except BaseException as error:
+    _user_fail(error)
+try:
+    total = cls().render(None).frame_count
+except BaseException as error:
+    _user_fail(error)
+grabbed = []
+def grab(frame):
+    if frame.index + frame.repeat >= total:
+        grabbed.append(frame.pixels())
+t0 = time.time()
+try:
+    cls().render(None, frames=grab)
+except BaseException as error:
+    _user_fail(error)
+from PIL import Image
+Image.frombytes("RGBA", (job["w"], job["h"]), grabbed[-1]).save(job["out"])
+print(json.dumps({"ok": True, "seconds": round(time.time() - t0, 2)}),
+      flush=True)
+"""
+
+
+def _image_render(scene_file, scene, opts, out, env):
+    """Last-frame PNG through a cold subprocess (ManimGL's -s).
+    Returns (ok, note-or-user_error-dict)."""
+    w, h = (int(v) for v in opts["resolution"].split("x"))
+    job = {"cell": str(scene_file), "scene": scene, "out": str(out),
+           "w": w, "h": h, "fps": opts["fps"],
+           "colab_dir": str(Path(__file__).resolve().parent)}
+    runner = WORK / "image_runner.py"
+    runner.write_text(_IMAGE_RUNNER)
+    job_file = WORK / ("imgjob_" + hashlib.sha1(
+        scene.encode()).hexdigest()[:8] + ".json")
+    job_file.write_text(json.dumps(job))
+    proc = subprocess.run([sys.executable, str(runner), str(job_file)],
+                          env=env, cwd=str(WORK), capture_output=True,
+                          text=True)
+    result = None
+    for line in (proc.stdout or "").splitlines():
+        try:
+            result = json.loads(line.strip())
+        except ValueError:
+            continue
+    if result is not None and result.get("user_error"):
+        return False, result["user_error"]
+    if (result is None or not result.get("ok") or not out.exists()
+            or out.stat().st_size == 0):
+        return False, (proc.stderr or "")[-1500:] or "no output"
+    return True, f"engine: {result['seconds']}s"
+
+
 def _quiet(opts) -> bool:
     """CE semantics: at -v WARNING and above the info lines go silent."""
     levels = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
@@ -354,7 +428,8 @@ def _parse_line(line: str) -> dict:
     opts = {"resolution": "1280x720", "fps": 30, "preset": "ultrafast",
             "crf": 23.0, "fast_updates": False, "cache": True,
             "display": True, "cpu": False, "scene": None, "append": False,
-            "verbosity": "INFO", "progress_bar": "display"}
+            "verbosity": "INFO", "progress_bar": "display",
+            "image": False, "display_width": None, "display_height": None}
     tokens = line.split()
     i = 0
     while i < len(tokens):
@@ -396,6 +471,14 @@ def _parse_line(line: str) -> dict:
             if mode not in ("display", "leave", "none"):
                 raise ValueError(f"unknown progress_bar {tokens[i]!r}")
             opts["progress_bar"] = mode
+        elif t in ("-s", "--image"):
+            opts["image"] = True
+        elif t in ("--display-width", "--display_width"):
+            i += 1
+            opts["display_width"] = int(tokens[i])
+        elif t in ("--display-height", "--display_height"):
+            i += 1
+            opts["display_height"] = int(tokens[i])
         elif t == "--cpu":
             opts["cpu"] = True
         elif t.startswith("-"):
@@ -427,19 +510,46 @@ def _cache_key(source: str, opts: dict, scene: str) -> str:
         "src": source, "scene": scene, "res": opts["resolution"],
         "fps": opts["fps"], "preset": opts["preset"], "crf": opts["crf"],
         "fast": opts["fast_updates"], "plugins": _state["plugins"],
-        "wheel": _wheel_version(), "v": 1,
+        "image": opts.get("image", False),
+        "wheel": _wheel_version(), "v": 2,
     }, sort_keys=True)
     return hashlib.sha256(payload.encode()).hexdigest()[:24]
 
 
+def _display_style() -> str:
+    """CSS for the notebook player: --display-width / --display-height
+    fix one side (the other follows the aspect ratio); default is the
+    old max-width behaviour. Never touches the rendered file."""
+    w, h = _state.get("display_size") or (None, None)
+    if w and h:
+        return f"width:{w}px;height:{h}px;"
+    if w:
+        return f"width:{w}px;"
+    if h:
+        return f"height:{h}px;"
+    return "max-width:640px;"
+
+
+def _display_image(path: Path, note: str) -> None:
+    from IPython.display import HTML, display
+    data = base64.b64encode(path.read_bytes()).decode()
+    display(HTML(
+        f'<div style="font:12px monospace; margin:4px 0;">{note}</div>'
+        f'<img style="{_display_style()}" '
+        f'src="data:image/png;base64,{data}"/>'))
+
+
 def _display_video(path: Path, note: str) -> None:
     from IPython.display import HTML, display
+    if path.suffix == ".png":
+        _display_image(path, note)
+        return
     size = path.stat().st_size
     if size <= 25 * 1024 * 1024:
         data = base64.b64encode(path.read_bytes()).decode()
         display(HTML(
             f'<div style="font:12px monospace; margin:4px 0;">{note}</div>'
-            f'<video controls style="max-width:640px;" '
+            f'<video controls style="{_display_style()}" '
             f'src="data:video/mp4;base64,{data}"></video>'))
     else:
         display(HTML(
@@ -814,10 +924,12 @@ def manimgx_cell(line: str, cell: str) -> None:
         setup(require_gpu=not opts["cpu"], _register=False)
     WORK.mkdir(parents=True, exist_ok=True)
     CACHE.mkdir(parents=True, exist_ok=True)
-    out = WORK / f"{scene}.mp4"
+    _state["display_size"] = (opts["display_width"], opts["display_height"])
+    ext = "png" if opts["image"] else "mp4"
+    out = WORK / f"{scene}.{ext}"
 
     key = _cache_key(cell, opts, scene)
-    cached = CACHE / f"{key}.mp4"
+    cached = CACHE / f"{key}.{ext}"
     if opts["cache"] and cached.exists():
         t0 = time.time()
         shutil.copyfile(cached, out)
@@ -828,6 +940,35 @@ def manimgx_cell(line: str, cell: str) -> None:
                 f"♻️ cache replay in {time.time()-t0:.1f}s — source and "
                 f"settings unchanged ({opts['resolution']} {opts['fps']}fps "
                 f"{opts['preset']} crf{opts['crf']:g})"))
+        return
+
+    if opts["image"]:
+        scene_file = WORK / f"cell_{key}.py"
+        scene_file.write_text(cell)
+        env = _env()
+        t0 = time.time()
+        ok, note = _image_render(scene_file, scene, opts, out, env)
+        wall = time.time() - t0
+        if ok:
+            _state["last_output"] = out
+            _state["renders"] += 1
+            if opts["cache"]:
+                shutil.copyfile(out, cached)
+            msg = (f"🖼️ {scene} — last frame in {wall:.1f}s ({note}) · "
+                   f"{opts['resolution']} PNG · "
+                   f"{out.stat().st_size/1048576:.2f} MB")
+            if opts["display"]:
+                _display_image(out, msg if not _quiet(opts) else "")
+            elif not _quiet(opts):
+                print(msg)
+            return
+        if isinstance(note, dict):   # the user's scene code raised
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import gx_shell
+            gx_shell.print_user_error(note)
+            return
+        print(f"❌ image render failed after {wall:.1f}s: "
+              + str(note)[:1500])
         return
 
     if opts["append"]:

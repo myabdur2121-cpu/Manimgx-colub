@@ -32,7 +32,13 @@ QUALITY = {
     "-ql": ("854x480", 15),
     "-qm": ("1280x720", 30),
     "-qh": ("1920x1080", 60),
+    "-qp": ("2560x1440", 60),
     "-qk": ("3840x2160", 60),
+    # 9:16 vertical (Shorts / Reels), same ladder as manimgl-colab
+    "-sql": ("480x854", 15),
+    "-sqm": ("720x1280", 30),
+    "-sqh": ("1080x1920", 60),
+    "-sqk": ("2160x3840", 60),
 }
 
 
@@ -237,7 +243,8 @@ def main(argv: list[str] | None = None) -> int:
         prog="manimgx render",
         description="Render a ManimGX scene with ManimCE-style output "
                     "(per-animation progress bars, trimmed errors). "
-                    "Quality shortcuts: -ql -qm -qh -qk.")
+                    "Quality shortcuts: -ql -qm -qh -qp -qk, vertical "
+                    "9:16: -sql -sqm -sqh -sqk.")
     parser.add_argument("file")
     parser.add_argument("scene", nargs="?")
     parser.add_argument("-o", "--output", default=None)
@@ -247,6 +254,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--preset", default="ultrafast")
     parser.add_argument("--crf", type=float, default=23.0)
     parser.add_argument("--fast-updates", action="store_true")
+    parser.add_argument("-s", "--image", action="store_true",
+                        help="Like ManimGL's -s: skip the video and save "
+                             "only the scene's last frame as a PNG.")
     parser.add_argument("-v", "--verbosity", default="INFO",
                         type=str.upper, choices=LOG_LEVELS,
                         help="Like ManimCE: at WARNING and above the "
@@ -297,6 +307,31 @@ def main(argv: list[str] | None = None) -> int:
     except BaseException as error:
         print_user_error(user_error_from_exception(error, scene_path))
         return 1
+
+    if args.image:
+        import time
+        started = time.time()
+        output = args.output or os.path.join(
+            os.path.dirname(scene_path) or ".", f"{scene_name}.png")
+        grabbed = []
+
+        def grab(frame):
+            # Only the film's final frame is drawn; the rest are counted.
+            if frame.index + frame.repeat >= total:
+                grabbed.append(frame.pixels())
+
+        try:
+            scene_cls().render(None, frames=grab)
+        except BaseException as error:
+            print_user_error(user_error_from_exception(error, scene_path))
+            return 1
+        from PIL import Image
+        Image.frombytes("RGBA", (width, height), grabbed[-1]).save(output)
+        if not quiet:
+            print(f"File ready at '{output}'")
+            print(f"Saved last frame of {scene_name}: {resolution} PNG "
+                  f"in {time.time() - started:.1f}s")
+        return 0
 
     bars = _AnimationBars(schedule, fps, total, mode=args.progress_bar)
     seen = [0]
