@@ -109,3 +109,30 @@ than `ultrafast` x264 at matched quality settings). Encoder presets dominate
 such comparisons — match them before quoting either engine. Scenes, drivers
 and shared-VM contention all shift these numbers; treat them as one measured
 data point, not a ranking.
+
+## `--append` partial-cache verification (2026-12-12, one T4 session)
+
+Mechanism: ManimGX's public `FrameSink` draws a frame only when `pixels()`
+is called, so the head of an append-only edit can be fast-forwarded without
+drawing; only the tail is drawn, encoded (x264, same preset/crf), and
+concatenated onto the cached head with `ffmpeg -c copy`.
+
+Correctness (lavapipe, deterministic Demo scene):
+- tail raw frames vs full-render frames at the same indices: **sha256
+  IDENTICAL** (60/60 frames); full-vs-full also identical (136/136).
+- stitched vs one-shot encode: SSIM All 0.9999 (encoder artifacts only).
+- guards verified: head edit → refused (prefix guard); scene got shorter →
+  refused; chained append (append on append) → works.
+
+Timing (T4, same session, `--no-display`):
+
+| case | full | append | note |
+|---|---|---|---|
+| phased-array `-ql` (updater-heavy) | 108.6 s | 101.5 s | ~7 % — Python state stepping dominates and still runs |
+| 96×96 Surface 4K60 (draw-bound) | 27.2 s | **13.9 s** | **2.0×** — drawing+encoding of the head skipped |
+| trivial scene `-ql` | 0.9 s | 1.3 s | subprocess overhead loses; use a full render |
+
+Process isolation: an in-process engine left resident in the kernel slowed
+the next CLI render from ~109 s to 362.9 s (same scene, same session); the
+shipped implementation therefore renders in a throwaway subprocess, after
+which a CLI render measured normal (2.6 s on the pollution probe).

@@ -50,12 +50,47 @@ class MyScene(m.Scene):
 | speed | `--preset/--crf` pass-through; `--fast-updates` opt-in (verified bit-identical on T4, ~23 % on the phased-array scene) |
 | guard | refuses to call a CPU adapter a GPU run; `--cpu` renders on llvmpipe deliberately |
 | status | `%manimgx_status` — adapter, cache size, render counts |
+| append (experimental) | `--append` — partial-scene cache: see below |
 
 Verified on a Colab T4: fresh render + inline embed, cache replay, quality
 flags, resolution/fps overrides, plugin import inside a scene, and the
-GPU guard. What this magic honestly cannot add: partial-scene cache
-appends, a warm resident worker, or structured error reports — those live
-inside the render loop of the engine itself.
+GPU guard. What this magic honestly cannot add: a warm resident worker or
+structured error reports — those live inside the render loop of the
+engine itself.
+
+### `--append` — experimental partial-scene cache
+
+ManimGX has no `-n start,end` entry point, but its public `FrameSink` API
+draws a frame **only when its pixels are asked for**. `--append` uses
+that: when the cell is an *append-only* edit (the previous cell text is
+still there, unchanged, at the top, with new plays added after it), the
+already-rendered head is fast-forwarded without drawing, only the new
+tail is drawn and encoded, and the cached head video and the new tail are
+stitched losslessly (`ffmpeg -c copy`).
+
+```
+%%manimgx -qh MyScene --append
+# previous cell text, unchanged ...
+#     ... new self.play(...) lines added at the end
+```
+
+Safety: two guards — the old cell text must be a prefix of the new cell,
+and one boundary frame is drawn and compared against the cached video.
+Any mismatch, a scene with sounds, or a scene that got shorter falls back
+to a full render with a printed reason. The tail's raw frames were
+verified **bit-identical** to a full render's frames at the same indices
+(sha256 per frame); the stitched file differs from a one-shot encode only
+by encoder artifacts (SSIM 0.9999 measured). The render runs in a
+throwaway subprocess, so the engine never stays resident in the kernel
+(a resident engine measurably slowed later renders ~3× on a T4).
+
+Honest expectations (all measured on one T4 session): append skips the
+head's *drawing and encoding*, but Python-side state stepping still runs.
+Updater-heavy scenes at low res gain little (phased-array `-ql`: 101.5 s
+append vs 108.6 s full); draw-bound scenes at high res gain a lot
+(96×96 `Surface`, 4K60: **13.9 s vs 27.2 s — 2.0×**). Scenes that render
+in a few seconds are faster with a plain full render (the subprocess
+costs ~1 s).
 
 ## Multi-scene pipeline
 

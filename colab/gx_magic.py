@@ -33,9 +33,31 @@ WHAT IT COVERS (and what it honestly cannot)
     gpu guard       setup() registers the Vulkan/EGL manifests and
                     refuses to call a CPU adapter a GPU run (--cpu to
                     render on llvmpipe deliberately)
-    NOT covered     partial-scene cache appends, warm resident worker,
-                    pretty error reports — those live inside manimgl's
-                    render loop and have no ManimGX equivalent yet.
+    append (exp.)   --append — partial-scene cache: when you only ADDED
+                    plays at the end of the cell, the already-rendered
+                    head is fast-forwarded WITHOUT drawing (ManimGX's
+                    public FrameSink draws a frame only when its pixels
+                    are asked for), only the new tail is drawn and
+                    encoded, and head+tail are stitched losslessly.
+                    Two guards: the old cell text must still be a
+                    prefix of the new cell, and a boundary frame is
+                    drawn and compared against the cached video; any
+                    mismatch (edited head, nondeterministic scene),
+                    sounds, or a shorter scene falls back to a full
+                    render. Runs in a throwaway subprocess so the
+                    engine never stays resident in the kernel (a
+                    resident engine slowed later CLI renders ~3x on a
+                    T4). What it saves is the head's DRAWING and
+                    ENCODING — Python-side state stepping still runs —
+                    so gains range from ~0 on updater-heavy scenes at
+                    low res (PhasedArray ql: 101.5s vs 108.6s on T4)
+                    to 2x+ on draw-bound scenes at high res (96x96
+                    Surface 4K60: 13.9s vs 27.2s on T4). For scenes
+                    that render in a few seconds, a full render is
+                    faster than the ~1s subprocess overhead.
+    NOT covered     warm resident worker, pretty error reports — those
+                    live inside manimgl's render loop and have no
+                    ManimGX equivalent yet.
 """
 
 from __future__ import annotations
@@ -92,7 +114,7 @@ def _env() -> dict:
 def _parse_line(line: str) -> dict:
     opts = {"resolution": "1280x720", "fps": 30, "preset": "ultrafast",
             "crf": 23.0, "fast_updates": False, "cache": True,
-            "display": True, "cpu": False, "scene": None}
+            "display": True, "cpu": False, "scene": None, "append": False}
     tokens = line.split()
     i = 0
     while i < len(tokens):
@@ -117,6 +139,8 @@ def _parse_line(line: str) -> dict:
             opts["fast_updates"] = True
         elif t == "--no-cache":
             opts["cache"] = False
+        elif t == "--append":
+            opts["append"] = True
         elif t == "--no-display":
             opts["display"] = False
         elif t == "--cpu":
@@ -171,6 +195,194 @@ def _display_video(path: Path, note: str) -> None:
             f'<b>{path}</b> (use %manimgx_download)</div>'))
 
 
+# ── experimental partial-cache append ─────────────────────────────────────
+def _ffprobe_duration(path: Path) -> float | None:
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "json", str(path)], capture_output=True, text=True).stdout
+        return float(json.loads(out)["format"]["duration"])
+    except Exception:
+        return None
+
+
+def _lineage_key(opts: dict, scene: str) -> str:
+    """Cache key WITHOUT the source: ties successive edits of one scene."""
+    payload = json.dumps({
+        "scene": scene, "res": opts["resolution"], "fps": opts["fps"],
+        "preset": opts["preset"], "crf": opts["crf"],
+        "fast": opts["fast_updates"], "plugins": _state["plugins"],
+        "wheel": _wheel_version(), "v": 1,
+    }, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()[:24]
+
+
+def _update_lineage(opts: dict, scene: str, key: str, video: Path,
+                    source: str) -> None:
+    dur = _ffprobe_duration(video)
+    if dur is None:
+        return
+    meta = {"key": key, "duration": dur,
+            "frames": round(dur * opts["fps"]), "src": source}
+    (CACHE / f"lineage_{_lineage_key(opts, scene)}.json").write_text(
+        json.dumps(meta))
+
+
+# The append render runs in a SUBPROCESS: the engine would otherwise stay
+# resident in the notebook kernel, hold the GPU, and slow every later CLI
+# render (measured ~3x on a T4). A child process releases everything on exit.
+_APPEND_RUNNER = r'''
+import json, subprocess, sys
+job = json.load(open(sys.argv[1]))
+w, h, fps = job["w"], job["h"], job["fps"]
+boundary = job["boundary"]
+
+import manimgx as m
+from manimgx.rendering import film as film_mod
+m.config.pixel_width = w
+m.config.pixel_height = h
+m.config.frame_rate = fps
+
+ns = {"__name__": "manimgx_append"}
+exec(compile(open(job["cell"]).read(), "<%%manimgx --append>", "exec"), ns)
+scene_cls = ns[job["scene"]]
+
+guard_ref = None
+if boundary > 0:
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-sseof", "-0.5", "-i", job["prev"],
+         "-f", "rawvideo", "-pix_fmt", "rgba", "-"], capture_output=True).stdout
+    need = w * h * 4
+    guard_ref = raw[-need:] if len(raw) >= need else None
+
+enc = subprocess.Popen(
+    ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba",
+     "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
+     "-c:v", "libx264", "-preset", job["preset"], "-crf", str(job["crf"]),
+     "-pix_fmt", "yuv420p", "-video_track_timescale", str(fps), job["tail"]],
+    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+class Abort(film_mod.Cut):
+    pass
+
+stats = {"tail": 0}
+fail = [""]
+
+def mad(a, b):
+    import numpy as np
+    x = np.frombuffer(a, dtype=np.uint8).astype(np.int16)
+    y = np.frombuffer(b, dtype=np.uint8).astype(np.int16)
+    return float(np.abs(x - y).mean())
+
+def sink(fr):
+    end = fr.index + fr.repeat
+    if end <= boundary - 1:
+        return                      # head: never drawn
+    px = None
+    if guard_ref is not None and fr.index <= boundary - 1 < end:
+        px = fr.pixels()
+        if mad(px, guard_ref) > 4.0:
+            fail[0] = ("boundary frame differs from the cached video — the "
+                       "head changed or the scene is nondeterministic")
+            raise Abort()
+    copies = end - max(fr.index, boundary)
+    if copies > 0:
+        if px is None:
+            px = fr.pixels()
+        for _ in range(copies):
+            enc.stdin.write(px)
+        stats["tail"] += copies
+
+def done(ok, reason=""):
+    print(json.dumps({"ok": ok, "reason": reason, "tail": stats["tail"]}))
+    sys.exit(0)
+
+try:
+    film = scene_cls().render(video=None, frames=sink)
+except film_mod.Cut:
+    enc.stdin.close(); enc.wait()
+    done(False, fail[0] or "render cut early")
+except Exception as error:
+    enc.stdin.close(); enc.wait()
+    done(False, f"append render failed: {error}")
+enc.stdin.close(); enc.wait()
+
+has_sound = False
+try:
+    clips = getattr(film, "clips", None)
+    if clips:
+        has_sound = True
+    else:
+        snd = getattr(film, "soundtrack", None)
+        if callable(snd):
+            snd = snd()
+        has_sound = snd is not None
+except Exception:
+    has_sound = False
+if has_sound:
+    done(False, "scene has sounds — append mode cannot mix audio")
+if stats["tail"] == 0:
+    done(False, "no frames beyond the cached video — the scene got "
+                "shorter, not longer")
+if enc.returncode != 0:
+    done(False, "tail encode failed (is ffmpeg available?)")
+done(True)
+'''
+
+
+def _append_render(cell: str, scene: str, opts: dict, prev_video: Path,
+                   boundary: int, out: Path) -> tuple[bool, str]:
+    """Fast-forward the head without drawing, draw+encode only the tail in a
+    throwaway subprocess, stitch prev_video + tail. Returns (ok, note); on
+    (False, reason) the caller should fall back to a full render."""
+    w, h = (int(v) for v in opts["resolution"].split("x"))
+    fps = opts["fps"]
+    tail = out.with_suffix(".tail.mp4")
+    cell_file = WORK / "append_cell.py"
+    cell_file.write_text(cell)
+    runner = WORK / "append_runner.py"
+    runner.write_text(_APPEND_RUNNER)
+    job = WORK / "append_job.json"
+    job.write_text(json.dumps({
+        "w": w, "h": h, "fps": fps, "boundary": boundary,
+        "cell": str(cell_file), "scene": scene, "prev": str(prev_video),
+        "tail": str(tail), "preset": opts["preset"], "crf": opts["crf"]}))
+
+    env = _env()
+    env.pop("MANIMGX_EXPERIMENTAL_FAST_UPDATES", None)
+    if opts["fast_updates"]:
+        env["MANIMGX_EXPERIMENTAL_FAST_UPDATES"] = "1"
+
+    proc = subprocess.run([sys.executable, str(runner), str(job)],
+                          capture_output=True, text=True, env=env,
+                          cwd=str(WORK))
+    tail_cleanup = lambda: tail.unlink(missing_ok=True)  # noqa: E731
+    try:
+        result = json.loads(proc.stdout.strip().splitlines()[-1])
+    except Exception:
+        tail_cleanup()
+        return False, (f"append subprocess failed "
+                       f"({(proc.stderr or proc.stdout or '')[-300:]})")
+    if not result["ok"]:
+        tail_cleanup()
+        return False, result["reason"]
+    if not tail.exists() or tail.stat().st_size == 0:
+        tail_cleanup()
+        return False, "tail encode produced no file"
+
+    lst = out.with_suffix(".concat.txt")
+    lst.write_text(f"file '{prev_video}'\nfile '{tail}'\n")
+    cat = subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+         "-i", str(lst), "-c", "copy", str(out)], capture_output=True)
+    lst.unlink(missing_ok=True)
+    tail_cleanup()
+    if cat.returncode != 0 or not out.exists() or out.stat().st_size == 0:
+        return False, "concat failed"
+    return True, (f"head {boundary}f fast-forwarded (not drawn), "
+                  f"tail {result['tail']}f drawn")
+
+
 def manimgx_cell(line: str, cell: str) -> None:
     opts = _parse_line(line)
     scene = _find_scene(cell, opts["scene"])
@@ -193,6 +405,47 @@ def manimgx_cell(line: str, cell: str) -> None:
                 f"settings unchanged ({opts['resolution']} {opts['fps']}fps "
                 f"{opts['preset']} crf{opts['crf']:g})"))
         return
+
+    if opts["append"]:
+        lineage_file = CACHE / f"lineage_{_lineage_key(opts, scene)}.json"
+        prev = None
+        prefix_fail = None
+        if lineage_file.exists():
+            meta = json.loads(lineage_file.read_text())
+            candidate = CACHE / f"{meta['key']}.mp4"
+            if candidate.exists():
+                old_src = meta.get("src", "").rstrip()
+                if old_src and cell.startswith(old_src):
+                    prev = (candidate, meta["frames"])
+                else:
+                    prefix_fail = (
+                        "the cell is not an append-only edit of the cached "
+                        "one (the old cell text must remain unchanged at "
+                        "the top)")
+        if prev is None:
+            print("⚠️ --append: "
+                  + (prefix_fail or "no cached render of this scene with "
+                     "these settings yet") + " — doing a full render")
+        else:
+            t0 = time.time()
+            ok, note = _append_render(cell, scene, opts, prev[0], prev[1], out)
+            wall = time.time() - t0
+            if ok:
+                _state["last_output"] = out
+                _state["renders"] += 1
+                if opts["cache"]:
+                    shutil.copyfile(out, cached)
+                    _update_lineage(opts, scene, key, out, cell)
+                msg = (f"🧩 {scene} — append in {wall:.1f}s · {note} · "
+                       f"{opts['resolution']} {opts['fps']}fps · "
+                       f"{out.stat().st_size/1048576:.1f} MB (experimental)")
+                if opts["display"]:
+                    _display_video(out, msg)
+                else:
+                    print(msg)
+                return
+            print(f"⚠️ --append fell back to a full render ({wall:.1f}s "
+                  f"spent): {note}")
 
     scene_file = WORK / f"cell_{key}.py"
     scene_file.write_text(cell)
@@ -218,6 +471,7 @@ def manimgx_cell(line: str, cell: str) -> None:
     _state["renders"] += 1
     if opts["cache"]:
         shutil.copyfile(out, cached)
+        _update_lineage(opts, scene, key, out, cell)
     rendered = re.search(r"rendered in ([\d.]+) s", log)
     note = (f"✅ {scene} — {wall:.1f}s wall"
             + (f" (engine: {rendered.group(1)}s)" if rendered else "")
