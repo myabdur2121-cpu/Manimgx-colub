@@ -240,6 +240,20 @@ def _update_lineage(opts: dict, scene: str, key: str, video: Path,
         json.dumps(meta))
 
 
+
+def _worker_python() -> str:
+    """The interpreter that has manimgx installed: beside the CLI if it
+    lives in the dedicated venv, else this kernel's interpreter."""
+    from pathlib import Path as _P
+    try:
+        py = _P(diagnostics._manimgx_command()).parent / "python"
+        if py.exists():
+            return str(py)
+    except SystemExit:
+        pass
+    return sys.executable
+
+
 # The append render runs in a SUBPROCESS: the engine would otherwise stay
 # resident in the notebook kernel, hold the GPU, and slow every later CLI
 # render (measured ~3x on a T4). A child process releases everything on exit.
@@ -365,7 +379,7 @@ def _append_render(cell: str, scene: str, opts: dict, prev_video: Path,
     if opts["fast_updates"]:
         env["MANIMGX_EXPERIMENTAL_FAST_UPDATES"] = "1"
 
-    proc = subprocess.run([sys.executable, str(runner), str(job)],
+    proc = subprocess.run([_worker_python(), str(runner), str(job)],
                           capture_output=True, text=True, env=env,
                           cwd=str(WORK))
     tail_cleanup = lambda: tail.unlink(missing_ok=True)  # noqa: E731
@@ -448,7 +462,7 @@ def _warm_start(fast_updates: bool) -> None:
     if fast_updates:
         env["MANIMGX_EXPERIMENTAL_FAST_UPDATES"] = "1"
     _state["warm"] = subprocess.Popen(
-        [sys.executable, str(worker)], stdin=subprocess.PIPE,
+        [_worker_python(), str(worker)], stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         text=True, bufsize=1, env=env, cwd=str(WORK))
     _state["warm_fast"] = fast_updates
