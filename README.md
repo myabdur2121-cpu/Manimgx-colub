@@ -117,6 +117,42 @@ Repeat runs replay the PNG from cache. Explicit `-s` gives the same
 poster-frame for *any* scene (it skips all drawing except the final
 frame — a 1080p poster takes ~0.5 s).
 
+## Fonts — built-ins and the kit
+
+ManimGX **bundles its fonts**: the default `Text` font is **New Computer
+Modern** (the classic LaTeX/3b1b look), `"sans-serif"` is Noto Sans,
+`"monospace"` is DejaVu Sans Mono, and Noto fallbacks cover Bengali and
+the other Indic scripts, Arabic, CJK, emoji — so plain `Text("আমার সোনার
+বাংলা")` already renders correctly on every machine, no install needed.
+`Tex`/`MathTex` need **no LaTeX either** (Typst + mitex are bundled).
+
+Want specific families by name? One call:
+
+```python
+import gx_magic
+gx_magic.install_fonts()   # ≈8 MB once, SHA-256 pinned, Fontconfig-registered
+```
+
+| | Families |
+|---|---|
+| English | CMU Serif · STIX Two Text · Crimson Pro · Inter · JetBrains Mono |
+| Bengali | Noto Serif Bengali · Noto Sans Bengali · Hind Siliguri · Tiro Bangla · Baloo Da 2 · Atma · Galada |
+
+Previews: [Bengali](docs/font-kit-bengali.png) · [English](docs/font-kit-english.png)
+
+```python
+Text("আমার সোনার বাংলা", font="Noto Serif Bengali")
+Text("শিরোনাম", font="Baloo Da 2")
+```
+
+Without installing, a one-off font file also works directly:
+`Text(..., font="Noto Serif Bengali", font_paths=["/content/fonts"])`
+(directories of TTFs, searched with subdirectories). **Watch out:** a
+family found nowhere does **not** error — GX silently falls back (Latin →
+New Computer Modern, Bengali → its bundled fallback face). The same kit
+ships in [manimgl-colab](https://github.com/myabdur2121-cpu/manimgl-colab)
+(`mc.install_fonts()`), so both engines see the same names.
+
 ## All flags
 
 | Flag | Where | Effect |

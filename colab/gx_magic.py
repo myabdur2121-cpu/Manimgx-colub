@@ -90,6 +90,8 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 import diagnostics  # noqa: E402  (same directory)
+from gx_fonts import FAMILIES as font_families  # noqa: E402,F401
+from gx_fonts import install_fonts  # noqa: E402,F401
 
 WORK = Path("/content/manimgx_magic")
 CACHE = WORK / "cache"
