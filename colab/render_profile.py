@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -52,6 +53,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, default=Path("/content/render.mp4"))
     parser.add_argument("--preset", choices=PRESETS, default="ultrafast")
     parser.add_argument("--crf", type=float, default=25.0)
+    parser.add_argument(
+        "--experimental-fast-updates",
+        action="store_true",
+        help="opt in to experimental PhasedArray updater optimizations; default is unchanged",
+    )
     args = parser.parse_args(argv)
 
     scene_file = args.scene_file.expanduser().resolve()
@@ -82,7 +88,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     print(f"Profile {args.profile}: {resolution} at {fps} fps", flush=True)
     print(f"Adapter: {json.dumps(adapter, sort_keys=True)}", flush=True)
+    print(
+        "Experimental fast updates:", "ON" if args.experimental_fast_updates else "OFF",
+        flush=True,
+    )
     print("Command:", " ".join(command), flush=True)
+
+    child_env = os.environ.copy()
+    child_env.pop("MANIMGX_EXPERIMENTAL_FAST_UPDATES", None)
+    if args.experimental_fast_updates:
+        child_env["MANIMGX_EXPERIMENTAL_FAST_UPDATES"] = "1"
 
     lines: list[str] = []
     messages: Queue[str | None] = Queue()
@@ -93,6 +108,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         stderr=subprocess.STDOUT,
         text=True,
         bufsize=1,
+        env=child_env,
     )
 
     def read_output() -> None:
@@ -130,6 +146,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "fps": fps,
         "preset": args.preset,
         "crf": args.crf,
+        "experimental_fast_updates": args.experimental_fast_updates,
         "adapter": adapter,
         "command": command,
         "exit_code": return_code,

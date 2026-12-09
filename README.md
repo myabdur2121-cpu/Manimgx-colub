@@ -15,7 +15,7 @@ The current profile expects the NVIDIA GLX/EGL libraries already exposed by a Co
 
 ## Included phased-array scene
 
-The repository includes [`videos/phased_array_two_min.py`](videos/phased_array_two_min.py), a mixed 2D/3D, two-minute phased-array visualization. Follow the [reproduction guide](colab/README.md#reproduce-the-phased-array-video) to render it with explicit `ql`, `qm`, or `qh` profiles and save a timing report. The MP4 outputs are intentionally git-ignored; the source is the reproducible artifact.
+The repository includes [`videos/phased_array_two_min.py`](videos/phased_array_two_min.py), a mixed 2D/3D, two-minute phased-array visualization. Follow the [reproduction guide](colab/README.md#reproduce-the-phased-array-video) to render it with explicit `ql`, `qm`, or `qh` profiles and save a timing report. Its experimental updater optimization is available through the wrapper's opt-in `--experimental-fast-updates` flag; without the flag, the original render path remains the default. The MP4 outputs are intentionally git-ignored; the source is the reproducible artifact.
 
 If Colab shows a GPU in `nvidia-smi` but ManimGX still runs slowly, see [Troubleshooting: GPU visible, CPU rendering](TROUBLESHOOTING.md). The root cause we encountered was a missing Vulkan ICD **and** EGL vendor registration, which left ManimGX on CPU `llvmpipe` despite the T4 being present.
 

@@ -43,6 +43,17 @@ files.download('/content/PhasedArray_qm.mp4.json')
 
 Profiles are explicit equivalents, not built-in ManimGX `-q*` flags: `ql` = 854×480 at 15 fps, `qm` = 1280×720 at 30 fps, and `qh` = 1920×1080 at 60 fps. The wrapper defaults to x264 `ultrafast` and CRF 25; override with `--preset` or `--crf` when file size or compression quality matters more. The adjacent `.mp4.json` report records the adapter, settings, render time, output size, and SHA-256. Colab credentials are never stored in this repository; each operator must have their own access to a GPU runtime.
 
+### Experimental updater optimization
+
+For the phased-array scene only, the wrapper accepts `--experimental-fast-updates`. It skips repeated work for unchanged beam geometry and stops updating objects after they are fully hidden. The flag is **off by default**, so ordinary renders retain the original path. On one Colab T4 at `ql` settings (854×480, 15 fps, ultrafast, CRF 25), three runs averaged 106.0 s on the original path and 85.7 s with the experiment; all tested MP4s had the same SHA-256. These results are specific to this scene/runtime, not a guarantee. The flag name is provisional and may change later.
+
+```sh
+python colab/render_profile.py videos/phased_array_two_min.py \\
+  --scene PhasedArray --profile ql \\
+  --output /content/PhasedArray_ql_experimental.mp4 \\
+  --experimental-fast-updates
+```
+
 ## Fair performance checks
 
 `diagnostics.py bench SCENE.py` does a priming render, then reports per-run wall time and the renderer's own render-time report. Each CLI run is a fresh process, so its timing includes process startup and GPU initialization; the priming run may warm OS/driver caches but does not leave the GPU context resident. Compare the **same scene, resolution, fps, quality/preset, and allocated GPU model**, with the same priming policy. Keep first-run/setup time separate, and do not compare a warm render with another renderer's cold start.

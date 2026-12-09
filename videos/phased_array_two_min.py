@@ -10,9 +10,15 @@ with a 2D title and live wavefront, moves through phase and frequency changes, t
 without moving the hardware. Adapted from Academa Labs' ManimGX phased-array example.
 """
 
+import os
+
 import numpy as np
 
 import manimgx as m
+
+_EXPERIMENTAL_FAST_UPDATES = (
+    os.environ.get("MANIMGX_EXPERIMENTAL_FAST_UPDATES") == "1"
+)
 
 N = 8  # antennas per row
 WAVELENGTH = 0.6
@@ -371,10 +377,41 @@ class PhasedArray(m.ThreeDScene):
                 d[..., 1], state.step_y.get_value(), kd
             )
 
+        cached_gain_key: tuple[float, float, float] | None = None
+        cached_gain: np.ndarray | None = None
+
+        def hemisphere_gain() -> np.ndarray:
+            nonlocal cached_gain_key, cached_gain
+            key = (
+                state.step.get_value(),
+                state.step_y.get_value(),
+                state.octave.get_value(),
+            )
+            if key != cached_gain_key:
+                cached_gain_key = key
+                cached_gain = gain(dirs)
+            assert cached_gain is not None
+            return cached_gain
+
         lobe = grid_mesh(dirs * 0.01, fill_color=GAIN[2])
 
+        last_lobe_key: tuple[float, float, float, float] | None = None
+
         def shape_lobe(mob: m.Mobject) -> None:
-            g = gain(dirs)
+            nonlocal last_lobe_key
+            if _EXPERIMENTAL_FAST_UPDATES:
+                key = (
+                    state.step.get_value(),
+                    state.step_y.get_value(),
+                    state.octave.get_value(),
+                    grow.get_value(),
+                )
+                if key == last_lobe_key:
+                    return
+                last_lobe_key = key
+                g = hemisphere_gain()
+            else:
+                g = gain(dirs)
             mob.points = (
                 LOBE * grow.get_value() * g[..., None] * dirs + 1e-3 * dirs
             ).reshape(-1, 3)
@@ -386,9 +423,23 @@ class PhasedArray(m.ThreeDScene):
             2
         )  # the measured beam direction (θ, φ in degrees), once a frame
 
+        last_peak_key: tuple[float, float, float] | None = None
+
         def peak(_: m.Mobject) -> None:
             """The maximum of |AF| over the hemisphere, refined on a fine patch around it."""
-            g = gain(dirs)
+            nonlocal last_peak_key
+            if _EXPERIMENTAL_FAST_UPDATES:
+                key = (
+                    state.step.get_value(),
+                    state.step_y.get_value(),
+                    state.octave.get_value(),
+                )
+                if key == last_peak_key:
+                    return
+                last_peak_key = key
+                g = hemisphere_gain()
+            else:
+                g = gain(dirs)
             i, j = np.unravel_index(int(np.argmax(g)), g.shape)
             fine_t = np.linspace(th[max(i - 1, 0)], th[min(i + 1, len(th) - 1)], 41)
             fine_p = np.linspace(ph[j] - 0.05, ph[j] + 0.05, 41)
@@ -401,7 +452,15 @@ class PhasedArray(m.ThreeDScene):
 
         axis_line = m.Line3D(np.zeros(3), m.OUT, thickness=0.012, color=m.WHITE)
 
+        last_axis_key: tuple[float, float, float] | None = None
+
         def point_axis(mob: m.Mobject) -> None:
+            nonlocal last_axis_key
+            if _EXPERIMENTAL_FAST_UPDATES:
+                key = (float(beam[0]), float(beam[1]), grow.get_value())
+                if key == last_axis_key:
+                    return
+                last_axis_key = key
             t, p = np.radians(beam)
             d = np.array([np.sin(t) * np.cos(p), np.sin(t) * np.sin(p), np.cos(t)])
             mob.become(
@@ -540,6 +599,15 @@ class PhasedArray(m.ThreeDScene):
                 m.FadeIn(hud_2d, rate_func=last),
             ],
         )
+
+        if _EXPERIMENTAL_FAST_UPDATES:
+            # These elements are now fully transparent/hidden for the rest of the film.
+            # Stop their per-frame Python work without changing any visible frame.
+            field.clear_updaters()
+            antennas.clear_updaters()
+            dial_group.clear_updaters()
+            polar_curve.clear_updaters()
+
         # Act 5: a 3D conical scan sweeps around the panel.
         self.begin_ambient_camera_rotation(rate=0.1)
         sweep = m.ValueTracker(0.0)
