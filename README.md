@@ -31,6 +31,18 @@ python /content/render_batch.py \
 
 This reuses the process-wide wgpu device and pipeline caches, avoiding one GPU initialization per scene and avoiding multiple processes contending for one GPU. It writes MP4s and `render-batch.json`. Unlike the official `manimgx render` CLI, it does not generate storyboards or layout reports; use that CLI when those QA artifacts are needed.
 
+## Flags and knobs
+
+Every speed knob is opt-in or documented with measured numbers; defaults favor correctness over speed.
+
+| Knob | Where | Default | Effect |
+|---|---|---|---|
+| `--profile ql/qm/qh` | `render_profile.py` | `qm` | maps Manim-style quality names to explicit resolution/fps (GX has no `-ql` aliases) |
+| `--preset` / `PRESET` | wrapper, batch, notebook | `ultrafast` | x264 speed-vs-size: `ultrafast` ≈3.5–4× faster, ~14× larger files than `medium` ([report](colab/benchmark-report.md)) |
+| `--crf` | `render_profile.py` | 25 | x264 quality; lower = better/larger |
+| `--experimental-fast-updates` (env `MANIMGX_EXPERIMENTAL_FAST_UPDATES=1`) | wrapper / scene | **off** | memoizes unchanged updater inputs in the phased-array scene: **~23 % faster, verified bit-identical on T4** (framemd5, 1801 frames — see report); stays opt-in because the guarantee is only as good as the memo keys |
+| `VK_DRIVER_FILES`, `VK_ICD_FILENAMES`, `__EGL_VENDOR_LIBRARY_FILENAMES`, `LD_LIBRARY_PATH` | GPU profile | set by notebook | register Colab's mounted NVIDIA libs so wgpu picks the T4 instead of silent `llvmpipe` — the core trick of this repo |
+
 ## Diagnostics and benchmark
 
 - [`colab/diagnostics.py`](colab/diagnostics.py): verifies the actual adapter and performs warm/cold-aware CLI timing.

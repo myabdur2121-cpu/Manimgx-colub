@@ -68,3 +68,44 @@ The repository's `videos/phased_array_two_min.py` scene was rendered on a Colab 
 | QL-equivalent, repeat | 113.0 s | 114.33 s | Same scene/profile; Colab allocation and runtime state can vary |
 
 These are observations for this scene and shared T4 allocations, not a timing guarantee. Use `colab/render_profile.py` to reproduce the profile and write a per-render JSON report.
+
+## Fast-updates flag verification (2026-12-11)
+
+**Runtime:** fresh Colab T4 session, driver 580.82.07, official `manimgx==0.1.1` wheel, this repo's ICD/EGL manifests (`Tesla T4 / Vulkan / DiscreteGpu` confirmed by the wrapper's GPU guard).
+**Scene:** `videos/phased_array_two_min.py` (`PhasedArray`, 120 s) via `colab/render_profile.py`, `ql` profile (854×480, 15 fps), x264 `ultrafast`, CRF 25. Two runs per mode, alternating, same session.
+
+| Mode | CLI wall | Renderer time | MP4 size |
+|---|---:|---:|---:|
+| default (flag off) | 114.3 s, 105.1 s | 111.2 s, 103.1 s | 12.9 MB |
+| `--experimental-fast-updates` | 84.1 s, 83.6 s | 82.3 s, 81.8 s | 12.9 MB |
+
+About **23 % faster** (median renderer time 107.2 s → 82.1 s) on this scene and VM.
+
+**Correctness:** `ffmpeg -f framemd5` over all 1801 decoded frames per file —
+off-vs-off **IDENTICAL** (the scene renders deterministically on this adapter),
+and off-vs-on **IDENTICAL**: the memoization keys capture every input that
+affects the updater output, so skipping unchanged recomputation is bit-exact
+here. The flag remains opt-in because that guarantee is only as good as the
+keys; any future updater input must be added to them. Timings vary with
+shared-T4 contention; the identity result does not.
+
+## Cross-engine context (ManimGX vs a tuned ManimGL stack)
+
+Measured on Colab T4 sessions (2026-12-08…10), same scene pairs hand-ported to
+both APIs, 60 fps, end-to-end wall time, cold caches. ManimGX: official wheel
++ this repo's GPU profile, x264 `ultrafast`. ManimGL: `manimgl-colab`
+(NVENC h264, scene cache disabled for fairness).
+
+| Scene | Res | ManimGX | ManimGL (v2.12, start of exercise) | ManimGL (v2.15 + warm mode) |
+|---|---|---:|---:|---:|
+| 120-circle 2D LaggedStart | 1080p60 | 5.6 s | 9.8 s | 5.8 s |
+| 96×96 animated surface | 1080p60 | 6.1 s | 9.9 s | 5.5–6.1 s |
+| 96×96 animated surface | 2160p60 | 23.0 s | 25.8 s | 14.2 s |
+
+Honest notes, both directions: ManimGX won every HD case against the untuned
+stack and its lead prompted the ManimGL-side optimizations; after those, HD is
+a tie and 4K favors the NVENC pipeline (hardware encoder; ~14× smaller files
+than `ultrafast` x264 at matched quality settings). Encoder presets dominate
+such comparisons — match them before quoting either engine. Scenes, drivers
+and shared-VM contention all shift these numbers; treat them as one measured
+data point, not a ranking.

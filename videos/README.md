@@ -15,5 +15,9 @@ These are measurements on Colab Tesla T4 / Vulkan using the official `manimgx==0
 | Full-HD export | 1920×1080 / 30 | 120.033 s | 197.18 s | — | 55.77 MB |
 | QL-equivalent, run 1 | 854×480 / 15 | 120.067 s | 128.2 s | 129.73 s | 12.9 MB |
 | QL-equivalent, repeat | 854×480 / 15 | 120.067 s | 113.0 s | 114.33 s | 12.9 MB |
+| QL, flag off (fresh session, ×2) | 854×480 / 15 | 120.067 s | 111.2 s / 103.1 s | 114.3 s / 105.1 s | 12.9 MB |
+| QL, `--experimental-fast-updates` (×2) | 854×480 / 15 | 120.067 s | 82.3 s / 81.8 s | 84.1 s / 83.6 s | 12.9 MB |
+
+The fast-updates rows are from one alternating four-render session; decoded output was **bit-identical** to the default path (`ffmpeg framemd5`, all 1801 frames, off-vs-off and off-vs-on). Details in the [benchmark report](../colab/benchmark-report.md#fast-updates-flag-verification-2026-12-11).
 
 The MP4 deliverables are kept in the working workspace but are intentionally not committed to the repository; generate them from the source using the commands in the Colab guide.
