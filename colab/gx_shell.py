@@ -107,16 +107,20 @@ def _print_user_error_plain(err: dict) -> None:
 # --------------------------------------------------------------------------
 
 def _play_label(index: int, anims) -> str:
-    names = []
-    for anim in anims:
-        kind = type(anim).__name__
-        if kind == "Wait":
-            names.append("Wait")
-            continue
-        target = type(getattr(anim, "mobject", None)).__name__
-        names.append(f"{kind}({target})" if target != "NoneType" else kind)
-    label = ", ".join(names[:2]) + (", etc." if len(names) > 2 else "")
-    return f"Animation {index}: {label or 'Wait'}"
+    """ManimCE's exact description strings (scene.py
+    _get_animation_time_progression): 'Waiting {n}' for a wait, else
+    'Animation {n}: {first_animation}' + ', etc.' when several."""
+    anims = list(anims)
+    if len(anims) == 1 and type(anims[0]).__name__ == "Wait":
+        return f"Waiting {index}"
+    if not anims:
+        return f"Waiting {index}"
+    first = anims[0]
+    kind = type(first).__name__
+    target = type(getattr(first, "mobject", None)).__name__
+    label = f"{kind}({target})" if target != "NoneType" else kind
+    return (f"Animation {index}: {label}"
+            + (", etc." if len(anims) > 1 else ""))
 
 
 class _AnimationBars:
@@ -131,8 +135,11 @@ class _AnimationBars:
             boundary = min(total_frames, round(end * fps))
             self.bounds.append((previous, max(boundary, previous), label))
             previous = max(boundary, previous)
-        if previous < total_frames:  # closing frame
-            self.bounds.append((previous, total_frames, "Closing frame"))
+        if self.bounds and previous < total_frames:  # fold the closing
+            first, _, label = self.bounds[-1]         # frame into the last
+            self.bounds[-1] = (first, total_frames, label)  # play's bar
+        elif previous < total_frames:
+            self.bounds.append((previous, total_frames, "Rendering"))
         self.current = None
         self.position = 0
         try:
@@ -171,6 +178,8 @@ class _AnimationBars:
             self._open(self.position + 1)
 
     def close(self) -> None:
+        if self.bounds:               # advance through any plays whose
+            self.update(self.bounds[-1][1])  # ticks were throttled away
         if self.current is not None:
             self.current.n = self.current.total
             self.current.close()

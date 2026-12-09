@@ -255,11 +255,15 @@ try:
 except BaseException as error:
     _user_fail(error)
 total = None
+schedule = []
+def _plan(play, anims):
+    schedule.append([play.index, float(play.start), float(play.end),
+                     gx_shell._play_label(play.index, anims)])
 try:
-    total = cls().render(None).frame_count
+    total = cls().render(None, plays=_plan).frame_count
 except BaseException as error:
     _user_fail(error)
-print(json.dumps({"total": total}), flush=True)
+print(json.dumps({"total": total, "schedule": schedule}), flush=True)
 last = [0.0]
 seen = [0]
 def sink(fr):
@@ -279,6 +283,20 @@ print(json.dumps({"ok": True, "seconds": round(time.time() - t0, 2),
 """
 
 
+def _make_progress(scene, opts, total, schedule):
+    """CE-style per-animation tqdm bars when the schedule is known
+    (ManimCE scene.py semantics, leave=True so the lines persist in the
+    cell output); the one-line card otherwise."""
+    if schedule:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import gx_shell
+        return gx_shell._AnimationBars(
+            [tuple(item) for item in schedule], opts["fps"], total)
+    card = _ProgressCard(scene, opts)
+    card.total = total
+    return card
+
+
 def _progress_render(scene_file, scene, opts, out, env):
     """Cold render through the Python API with a live progress bar.
     Returns (ok, note); on failure the caller falls back to the CLI."""
@@ -292,7 +310,7 @@ def _progress_render(scene_file, scene, opts, out, env):
     job_file = WORK / ("job_" + hashlib.sha1(
         scene.encode()).hexdigest()[:8] + ".json")
     job_file.write_text(json.dumps(job))
-    card = _ProgressCard(scene, opts)
+    bars = None
     proc = subprocess.Popen([sys.executable, str(runner), str(job_file)],
                             env=env, cwd=str(WORK), stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True)
@@ -306,14 +324,16 @@ def _progress_render(scene_file, scene, opts, out, env):
         except ValueError:
             continue
         if msg.get("total"):
-            card.total = msg["total"]
-        elif "done" in msg:
-            card.update(msg["done"])
+            bars = _make_progress(scene, opts, msg["total"],
+                                  msg.get("schedule"))
+        elif "done" in msg and bars is not None:
+            bars.update(msg["done"])
         elif "ok" in msg:
             result = msg
     stderr_tail = (proc.stderr.read() or "")[-1500:]
     proc.wait()
-    card.close()
+    if bars is not None:
+        bars.close()
     if result is not None and result.get("user_error"):
         return False, result["user_error"]
     if (result is None or not result.get("ok") or not out.exists()
@@ -618,6 +638,19 @@ _WARM_WORKER = r'''
 import json, sys, time
 import manimgx as m
 
+def _label(index, anims):
+    anims = list(anims)
+    if len(anims) == 1 and type(anims[0]).__name__ == "Wait":
+        return f"Waiting {index}"
+    if not anims:
+        return f"Waiting {index}"
+    first = anims[0]
+    kind = type(first).__name__
+    target = type(getattr(first, "mobject", None)).__name__
+    label = f"{kind}({target})" if target != "NoneType" else kind
+    return (f"Animation {index}: {label}"
+            + (", etc." if len(anims) > 1 else ""))
+
 for line in sys.stdin:
     line = line.strip()
     if not line:
@@ -630,11 +663,16 @@ for line in sys.stdin:
         ns = {"__name__": "manimgx_warm"}
         exec(compile(job["src"], "<%%manimgx warm>", "exec"), ns)
         total = None
+        schedule = []
+        def _plan(play, anims):
+            schedule.append([play.index, float(play.start),
+                             float(play.end), _label(play.index, anims)])
         try:
-            total = ns[job["scene"]]().render(None).frame_count
+            total = ns[job["scene"]]().render(None, plays=_plan).frame_count
         except Exception:
-            pass
-        print(json.dumps({"total": total}), flush=True)
+            schedule = []
+        print(json.dumps({"total": total, "schedule": schedule}),
+              flush=True)
         last = [0.0]
         seen = [0]
         def sink(fr):
@@ -693,7 +731,7 @@ def _warm_render(cell: str, scene: str, opts: dict,
     job = json.dumps({"src": cell, "scene": scene, "w": w, "h": h,
                       "fps": opts["fps"], "preset": opts["preset"],
                       "crf": opts["crf"], "out": str(out)})
-    card = _ProgressCard(scene, opts)
+    bars = None
     try:
         proc.stdin.write(job + "\n")
         proc.stdin.flush()
@@ -704,15 +742,18 @@ def _warm_render(cell: str, scene: str, opts: dict,
                 raise RuntimeError("worker exited")
             msg = json.loads(reply)
             if msg.get("total"):
-                card.total = msg["total"]
-            elif "prog" in msg:
-                card.update(msg["prog"])
+                bars = _make_progress(scene, opts, msg["total"],
+                                      msg.get("schedule"))
+            elif "prog" in msg and bars is not None:
+                bars.update(msg["prog"])
             elif "ok" in msg:
                 result = msg
                 break
-        card.close()
+        if bars is not None:
+            bars.close()
     except Exception as error:
-        card.close()
+        if bars is not None:
+            bars.close()
         _warm_stop()
         return False, f"warm worker failed ({error}) — falling back to CLI"
     if not result.get("ok"):
