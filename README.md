@@ -45,7 +45,7 @@ class MyScene(m.Scene):
 
 | Piece | What you get |
 |---|---|
-| quality flags | `-ql` 854×480/15 · `-qm` 1280×720/30 · `-qh` 1080p/60 · `-qk` 4K/60, plus `--resolution WxH --fps N` overrides |
+| quality flags | `-ql` 854×480/15 · `-qm` 1280×720/30 · `-qh` 1080p/60 · `-qp` 1440p/60 · `-qk` 4K/60, vertical 9:16 `-sql/-sqm/-sqh/-sqk` (Shorts/Reels), plus `--resolution WxH --fps N` overrides |
 | cache | unchanged cell + settings ⇒ instant replay of the stored MP4 (measured <0.1 s); `--no-cache` forces a render; key covers source, settings, plugins and wheel version |
 | display | inline HTML5 player after every render; `--no-display` to skip; >25 MB falls back to a file-path notice |
 | download | `%manimgx_download` — browser-download the last MP4 |
@@ -59,9 +59,80 @@ class MyScene(m.Scene):
 
 Verified on a Colab T4: fresh render + inline embed, cache replay, quality
 flags, resolution/fps overrides, plugin import inside a scene, and the
-GPU guard. What this magic honestly cannot add: a warm resident worker or
-structured error reports — those live inside the render loop of the
-engine itself.
+GPU guard.
+
+## ManimCE-style output — bars, errors, verbosity
+
+The magic and the shell command speak ManimCE's dialect exactly
+(semantics taken from manim v0.18.1 `scene.py`):
+
+```
+Animation 0: Create(Square): 100%|██████████| 120/120 [00:02<00:00, 55.2it/s]
+Waiting 1: 100%|██████████| 60/60 [00:00<00:00, ...]
+Animation 2: Rotate(Square), etc.: 100%|██████████| 121/121 [...]
+✅ Demo — 3.6s wall (engine: 3.16s) · 1920x1080 60fps ultrafast crf23 · 0.6 MB
+```
+
+- **One tqdm bar per play** with CE's exact labels (`Animation N: First(Mobject)`,
+  `, etc.` when several run together, `Waiting N` for waits).
+- `--progress_bar display|leave|none` — CE semantics; `display` (default)
+  replaces each finished bar with the next, `leave` keeps every line.
+- `-v WARNING` (or `ERROR`, …) — CE verbosity: info lines go quiet,
+  only the bars and errors remain.
+- **Errors come as CE-style rich panels** trimmed to *your* code — the
+  failing line of the cell with context, not an engine traceback. In the
+  magic and in the shell, for load-time and deep in-play errors alike.
+
+## `!manimgx` — shell command
+
+`gx_magic.setup()` also installs a `manimgx` launcher on `PATH`:
+
+```sh
+!manimgx render scene.py MyScene -qh          # CE bars + CE error panels
+!manimgx render scene.py MyScene -s           # last frame → PNG
+!manimgx render scene.py MyScene --classic    # the original GX renderer
+!manimgx inspect scene.py                     # any other subcommand →
+                                              # delegated to the original CLI
+```
+
+`render` accepts the same flags as the magic (quality presets, vertical
+presets, `-r WxH`, `--fps`, `--preset/--crf`, `-s/--image`, `-v`,
+`--progress_bar`, `-o out.mp4`). Everything that is not our CE-style
+`render` is handed to ManimGX's own CLI untouched — storyboards and
+layout reports keep working.
+
+## Static scenes (no `self.play`) → PNG, automatically
+
+A play-less scene has zero animation frames. Instead of writing a
+useless zero-frame video (vanilla ManimGL writes a broken 262-byte MP4
+there), both the magic and the shell detect it after the dry pass and
+save **the last frame as a PNG**, show it inline, and print a tip:
+
+```
+🖼️ OnlyAdd — last frame in 3.0s · 1920x1080 PNG · 0.01 MB
+💡 Static scene (no animations) — add self.play(...) or self.wait(2) for a video.
+```
+
+Repeat runs replay the PNG from cache. Explicit `-s` gives the same
+poster-frame for *any* scene (it skips all drawing except the final
+frame — a 1080p poster takes ~0.5 s).
+
+## All flags
+
+| Flag | Where | Effect |
+|---|---|---|
+| `-ql` / `-qm` / `-qh` / `-qp` / `-qk` | magic + shell | 854×480@15 · 1280×720@30 · 1920×1080@60 · 2560×1440@60 · 3840×2160@60 |
+| `-sql` / `-sqm` / `-sqh` / `-sqk` | magic + shell | 9:16 vertical: 480×854@15 · 720×1280@30 · 1080×1920@60 · 2160×3840@60 |
+| `--resolution WxH` (shell: `-r`) | magic + shell | custom pixels; beats presets |
+| `--fps N` | magic + shell | frame rate on top of any preset |
+| `--preset P` / `--crf N` | magic + shell | x264 speed/size & quality |
+| `-s` / `--image` | magic + shell | last frame as PNG (poster/thumbnail) |
+| `-v LEVEL` | magic + shell | CE verbosity; `WARNING`+ = bars only |
+| `--progress_bar display\|leave\|none` | magic + shell | CE progress-bar modes |
+| `-o PATH` | shell | output file (`.png` corrected for static/`-s`) |
+| `--classic` | shell | the original ManimGX renderer + storyboard |
+| `--display-width W` / `--display-height H` | magic | notebook player size in px (other side auto); never touches the file |
+| `--no-display` / `--no-cache` / `--cpu` / `--append` / `--fast-updates` | magic | as described above |
 
 ### `--append` — experimental partial-scene cache
 
@@ -128,6 +199,14 @@ Every speed knob is opt-in or documented with measured numbers; defaults favor c
 - [`colab/README.md`](colab/README.md): detailed setup and fair-comparison guidance.
 
 Colab GPU availability and contention vary. The included results are a smoke test, not a timing guarantee for every scene or GPU model.
+
+## History and sister project
+
+- [CHANGELOG.md](CHANGELOG.md) — every feature with its verifying commit.
+- [manimgl-colab](https://github.com/myabdur2121-cpu/manimgl-colab) — the
+  same treatment for **ManimGL** (3b1b's engine): venv setup, `%%manimgl`
+  magic, NVENC, warm mode, `!manimgl` launcher. The two share one design
+  language, so switching engines does not mean switching habits.
 
 ## Attribution and scope
 
