@@ -6,6 +6,10 @@ This project does **not** fork or patch ManimGX's rendering engine. It installs 
 
 ## Quick start
 
+**One-click:** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/myabdur2121-cpu/Manimgx-colub/blob/main/colab/ManimGX_Notebook.ipynb) — the full tour: CE-style scenes, live progress bars, sun shadows & PBR, shell commands, benchmarks.
+
+
+
 1. Open [`colab/ManimGX_Colab.ipynb`](colab/ManimGX_Colab.ipynb) in Google Colab.
 2. Select **Runtime → Change runtime type → T4 GPU** (or another supported NVIDIA GPU).
 3. Run the notebook cells in order. The GPU guard must report `Vulkan`, `DiscreteGpu`, and the NVIDIA adapter before you render.
