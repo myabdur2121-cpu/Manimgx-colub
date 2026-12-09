@@ -19,6 +19,44 @@ The repository includes [`videos/phased_array_two_min.py`](videos/phased_array_t
 
 If Colab shows a GPU in `nvidia-smi` but ManimGX still runs slowly, see [Troubleshooting: GPU visible, CPU rendering](TROUBLESHOOTING.md). The root cause we encountered was a missing Vulkan ICD **and** EGL vendor registration, which left ManimGX on CPU `llvmpipe` despite the T4 being present.
 
+## `%%manimgx` — notebook magic (ManimGL-style loop)
+
+Write the scene in a cell, run it, watch the MP4 inline — the same daily
+loop `manimgl-colab` gives ManimGL:
+
+```python
+!git clone https://github.com/myabdur2121-cpu/Manimgx-colub.git
+!pip install -q manimgx==0.1.1
+import sys; sys.path.append("/content/Manimgx-colub/colab")
+import gx_magic; gx_magic.setup()   # manifests + GPU guard + magics
+```
+
+```python
+%%manimgx -qh MyScene
+import manimgx as m
+class MyScene(m.Scene):
+    def construct(self):
+        self.play(m.Create(m.Circle()))
+```
+
+| Piece | What you get |
+|---|---|
+| quality flags | `-ql` 854×480/15 · `-qm` 1280×720/30 · `-qh` 1080p/60 · `-qk` 4K/60, plus `--resolution WxH --fps N` overrides |
+| cache | unchanged cell + settings ⇒ instant replay of the stored MP4 (measured <0.1 s); `--no-cache` forces a render; key covers source, settings, plugins and wheel version |
+| display | inline HTML5 player after every render; `--no-display` to skip; >25 MB falls back to a file-path notice |
+| download | `%manimgx_download` — browser-download the last MP4 |
+| plugins | `%manimgx_plugins add /content/my_pkg` — importable in scenes (CE-style API; ManimGL plugins are not compatible) |
+| LaTeX | nothing to install — ManimGX bundles Typst + mitex, `Tex` works offline |
+| speed | `--preset/--crf` pass-through; `--fast-updates` opt-in (verified bit-identical on T4, ~23 % on the phased-array scene) |
+| guard | refuses to call a CPU adapter a GPU run; `--cpu` renders on llvmpipe deliberately |
+| status | `%manimgx_status` — adapter, cache size, render counts |
+
+Verified on a Colab T4: fresh render + inline embed, cache replay, quality
+flags, resolution/fps overrides, plugin import inside a scene, and the
+GPU guard. What this magic honestly cannot add: partial-scene cache
+appends, a warm resident worker, or structured error reports — those live
+inside the render loop of the engine itself.
+
 ## Multi-scene pipeline
 
 For repeated scenes, upload `colab/render_batch.py` and the scene files to `/content`, then run them sequentially in one process:
