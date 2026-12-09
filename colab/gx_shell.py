@@ -123,10 +123,21 @@ def _play_label(index: int, anims) -> str:
             + (", etc." if len(anims) > 1 else ""))
 
 
-class _AnimationBars:
-    """One tqdm bar per play, fed by total frames rendered so far."""
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
-    def __init__(self, schedule, fps: int, total_frames: int) -> None:
+
+class _AnimationBars:
+    """One tqdm bar per play, fed by total frames rendered so far.
+
+    ``mode`` follows ManimCE's --progress_bar flag exactly:
+    'display' (CE default) shows each animation's bar and removes it when
+    that animation completes, so one bar replaces the next; 'leave' keeps
+    every completed bar as a line in the output; 'none' shows nothing.
+    """
+
+    def __init__(self, schedule, fps: int, total_frames: int,
+                 mode: str = "display") -> None:
+        self.mode = mode
         # schedule: list of (index, start, end, label)
         self.fps = fps
         self.bounds = []
@@ -144,7 +155,7 @@ class _AnimationBars:
         self.position = 0
         try:
             from tqdm import tqdm
-            self._tqdm = tqdm
+            self._tqdm = tqdm if mode != "none" else None
         except ImportError:
             self._tqdm = None
 
@@ -152,9 +163,12 @@ class _AnimationBars:
         first, last, label = self.bounds[which]
         if self._tqdm is not None:
             self.current = self._tqdm(total=last - first, desc=label,
-                                      unit="it", leave=True)
-        else:
+                                      unit="it",
+                                      leave=self.mode == "leave")
+        elif self.mode != "none":
             print(label, flush=True)
+            self.current = None
+        else:
             self.current = None
         self.position = which
 
@@ -233,7 +247,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--preset", default="ultrafast")
     parser.add_argument("--crf", type=float, default=23.0)
     parser.add_argument("--fast-updates", action="store_true")
+    parser.add_argument("-v", "--verbosity", default="INFO",
+                        type=str.upper, choices=LOG_LEVELS,
+                        help="Like ManimCE: at WARNING and above the "
+                             "info lines go quiet and only the progress "
+                             "bars (and errors) remain.")
+    parser.add_argument("--progress_bar", "--progress-bar",
+                        default="display", dest="progress_bar",
+                        choices=("display", "leave", "none"),
+                        help="ManimCE semantics: display (default) "
+                             "replaces each finished bar with the next; "
+                             "leave keeps them; none hides them.")
     args = parser.parse_args(argv)
+    quiet = LOG_LEVELS.index(args.verbosity) >= LOG_LEVELS.index("WARNING")
 
     resolution = args.resolution or (quality[0] if quality else "1920x1080")
     fps = args.fps or (quality[1] if quality else 60)
@@ -272,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         print_user_error(user_error_from_exception(error, scene_path))
         return 1
 
-    bars = _AnimationBars(schedule, fps, total)
+    bars = _AnimationBars(schedule, fps, total, mode=args.progress_bar)
     seen = [0]
 
     def sink(frame):
@@ -291,9 +317,10 @@ def main(argv: list[str] | None = None) -> int:
     bars.close()
     seconds = time.time() - started
     size = os.path.getsize(output) / 1048576
-    print(f"File ready at '{output}'")
-    print(f"Rendered {scene_name}: {total} frames, {resolution} {fps}fps, "
-          f"{size:.1f} MB in {seconds:.1f}s")
+    if not quiet:   # CE logs these at INFO — silent at -v WARNING+
+        print(f"File ready at '{output}'")
+        print(f"Rendered {scene_name}: {total} frames, {resolution} "
+              f"{fps}fps, {size:.1f} MB in {seconds:.1f}s")
     return 0
 
 

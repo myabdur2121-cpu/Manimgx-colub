@@ -283,6 +283,13 @@ print(json.dumps({"ok": True, "seconds": round(time.time() - t0, 2),
 """
 
 
+def _quiet(opts) -> bool:
+    """CE semantics: at -v WARNING and above the info lines go silent."""
+    levels = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+    return levels.index(opts.get("verbosity", "INFO")) >= levels.index(
+        "WARNING")
+
+
 def _make_progress(scene, opts, total, schedule):
     """CE-style per-animation tqdm bars when the schedule is known
     (ManimCE scene.py semantics, leave=True so the lines persist in the
@@ -291,7 +298,8 @@ def _make_progress(scene, opts, total, schedule):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import gx_shell
         return gx_shell._AnimationBars(
-            [tuple(item) for item in schedule], opts["fps"], total)
+            [tuple(item) for item in schedule], opts["fps"], total,
+            mode=opts.get("progress_bar", "display"))
     card = _ProgressCard(scene, opts)
     card.total = total
     return card
@@ -345,7 +353,8 @@ def _progress_render(scene_file, scene, opts, out, env):
 def _parse_line(line: str) -> dict:
     opts = {"resolution": "1280x720", "fps": 30, "preset": "ultrafast",
             "crf": 23.0, "fast_updates": False, "cache": True,
-            "display": True, "cpu": False, "scene": None, "append": False}
+            "display": True, "cpu": False, "scene": None, "append": False,
+            "verbosity": "INFO", "progress_bar": "display"}
     tokens = line.split()
     i = 0
     while i < len(tokens):
@@ -374,6 +383,19 @@ def _parse_line(line: str) -> dict:
             opts["append"] = True
         elif t == "--no-display":
             opts["display"] = False
+        elif t in ("-v", "--verbosity"):
+            i += 1
+            level = tokens[i].upper()
+            if level not in ("DEBUG", "INFO", "WARNING", "ERROR",
+                             "CRITICAL"):
+                raise ValueError(f"unknown verbosity {tokens[i]!r}")
+            opts["verbosity"] = level
+        elif t in ("--progress_bar", "--progress-bar"):
+            i += 1
+            mode = tokens[i].lower()
+            if mode not in ("display", "leave", "none"):
+                raise ValueError(f"unknown progress_bar {tokens[i]!r}")
+            opts["progress_bar"] = mode
         elif t == "--cpu":
             opts["cpu"] = True
         elif t.startswith("-"):
@@ -802,7 +824,7 @@ def manimgx_cell(line: str, cell: str) -> None:
         _state["last_output"] = out
         _state["cache_hits"] += 1
         if opts["display"]:
-            _display_video(out, (
+            _display_video(out, "" if _quiet(opts) else (
                 f"♻️ cache replay in {time.time()-t0:.1f}s — source and "
                 f"settings unchanged ({opts['resolution']} {opts['fps']}fps "
                 f"{opts['preset']} crf{opts['crf']:g})"))
@@ -842,8 +864,8 @@ def manimgx_cell(line: str, cell: str) -> None:
                        f"{opts['resolution']} {opts['fps']}fps · "
                        f"{out.stat().st_size/1048576:.1f} MB (experimental)")
                 if opts["display"]:
-                    _display_video(out, msg)
-                else:
+                    _display_video(out, msg if not _quiet(opts) else "")
+                elif not _quiet(opts):
                     print(msg)
                 return
             print(f"⚠️ --append fell back to a full render ({wall:.1f}s "
@@ -864,8 +886,8 @@ def manimgx_cell(line: str, cell: str) -> None:
                    f"{opts['resolution']} {opts['fps']}fps {opts['preset']} "
                    f"crf{opts['crf']:g} · {out.stat().st_size/1048576:.1f} MB")
             if opts["display"]:
-                _display_video(out, msg)
-            else:
+                _display_video(out, msg if not _quiet(opts) else "")
+            elif not _quiet(opts):
                 print(msg)
             return
         print(f"⚠️ {note}")
@@ -891,8 +913,8 @@ def manimgx_cell(line: str, cell: str) -> None:
                f"crf{opts['crf']:g} · {out.stat().st_size/1048576:.1f} MB"
                + (" · fast-updates" if opts["fast_updates"] else ""))
         if opts["display"]:
-            _display_video(out, msg)
-        else:
+            _display_video(out, msg if not _quiet(opts) else "")
+        elif not _quiet(opts):
             print(msg)
         return
     if isinstance(note, dict):   # the user's scene code raised
