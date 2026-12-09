@@ -145,6 +145,20 @@ Text("আমার সোনার বাংলা", font="Noto Serif Bengali")
 Text("শিরোনাম", font="Baloo Da 2")
 ```
 
+**Pick once, reuse forever** — the font profile (saved to JSON,
+auto-reloaded):
+
+```python
+from gx_fonts import set_profile, T, M, Ty
+set_profile(bangla="Noto Serif Bengali", english="CMU Serif",
+            math="", mono="JetBrains Mono")   # "" = NCM Math default
+Ty('ধরি #text(fill: yellow)[ভর] $m$, শক্তি $E = m c^2$')  # এক লাইনে সব
+```
+
+Math alternates in the kit: STIX Two Math · TeX Gyre Pagella/Termes
+Math · Fira Math · Noto Sans Math. Full guide (mixed-language recipes,
+gotchas, agent notes): [docs/fonts-and-mixed-text.md](docs/fonts-and-mixed-text.md).
+
 Without installing, a one-off font file also works directly:
 `Text(..., font="Noto Serif Bengali", font_paths=["/content/fonts"])`
 (directories of TTFs, searched with subdirectories). **Watch out:** a
