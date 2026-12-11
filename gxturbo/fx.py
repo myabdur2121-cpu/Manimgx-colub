@@ -228,6 +228,101 @@ def mirrorize(mob, scene, plane_z=None, gloss=0.85, tint=None):
     return mob
 
 
+
+class _WaterRig:
+    """Real moving waves (sum of 3 directional sines displaces the vertices)
+    + planar reflection whose UVs wobble with the wave normals."""
+
+    def __init__(self, mob, scene, z0, amp, wavelength, speed, direction, wobble):
+        self.mob, self.scene, self.z0 = mob, scene, float(z0)
+        self.amp, self.wobble, self.t = float(amp), float(wobble), 0.0
+        self.base = np.asarray(mob.points, float).copy()
+        d = np.asarray(direction, float)[:2]
+        d = d / max(np.linalg.norm(d), 1e-9)
+        rot = lambda a: np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        k0 = 2 * np.pi / float(wavelength)
+        # (dir_xy, wavenumber, amplitude_share, phase_speed)
+        self.waves = [(d,            k0,       0.55, speed * k0),
+                      (rot(0.72) @ d, k0 * 1.8, 0.30, speed * k0 * 1.25),
+                      (rot(-0.9) @ d, k0 * 3.1, 0.15, speed * k0 * 1.6)]
+        cam = scene.camera
+        self.cam2 = m.Camera(three_d=True,
+                             phi=cam.phi_tracker.get_value(),
+                             theta=cam.theta_tracker.get_value())
+        self._tick(0.0)
+        mob.add_updater(lambda mo, dt: self._tick(dt))
+
+    def field(self, x, y):
+        """Wave height z and x/y slope at points (vectorized)."""
+        z = np.zeros_like(x); dzx = np.zeros_like(x); dzy = np.zeros_like(x)
+        for dxy, k, share, w in self.waves:
+            ph = k * (x * dxy[0] + y * dxy[1]) - w * self.t
+            a = self.amp * share
+            z += a * np.sin(ph)
+            c = a * k * np.cos(ph)
+            dzx += c * dxy[0]; dzy += c * dxy[1]
+        return z, dzx, dzy
+
+    def height(self, x, y):
+        z, _, _ = self.field(np.asarray([float(x)]), np.asarray([float(y)]))
+        return self.z0 + float(z[0])
+
+    def _tick(self, dt):
+        self.t += dt
+        cam = self.scene.camera
+        P, view, right, up, fd, zoom, C, phi, theta = _cam_state(cam)
+        pts = self.base.copy()
+        z, dzx, dzy = self.field(pts[:, 0], pts[:, 1])
+        pts[:, 2] = self.z0 + z
+        self.mob.points = pts
+        # mirrored camera about the MEAN plane
+        Cm = C.copy(); Cm[2] = 2 * self.z0 - Cm[2]
+        self.cam2.phi_tracker.set_value(np.pi - phi)
+        self.cam2.theta_tracker.set_value(theta)
+        self.cam2.zoom_tracker.set_value(zoom)
+        self.cam2.focal_distance_tracker.set_value(fd)
+        self.cam2.frame.move_to(Cm)
+        uv = _screen_uv(pts, self.cam2, tex=True)
+        # wave normal n = (-dzx, -dzy, 1)/|..| → lateral part wobbles the UVs
+        n = np.column_stack([-dzx, -dzy, np.ones(len(pts))])
+        n /= np.linalg.norm(n, axis=1, keepdims=True)
+        uv[:, 0] += self.wobble * (n @ right)
+        uv[:, 1] -= self.wobble * (n @ up)
+        self.mob.uvs = uv
+
+    def float_on(self, mob, bob=1.0, drift=None):
+        """Make ANY mobject ride the waves at its own (x, y)."""
+        base_z = None
+        def upd2(mo, dt=0.0):
+            nonlocal base_z
+            c = mo.get_center()
+            if base_z is None:
+                base_z = c[2] - self.height(c[0], c[1])
+            dz = (base_z + self.height(c[0], c[1])) - c[2]
+            mo.shift([0.0, 0.0, dz])
+            if drift is not None:
+                mo.shift([drift[0] * dt, drift[1] * dt, 0.0])
+            return mo
+        mob.add_updater(upd2)
+        return mob
+
+
+def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
+             direction=(1.0, 0.35), wobble=0.045):
+    """ANY dense horizontal plane mesh becomes living water: geometric waves
+    (3 directional sines) + planar reflection that wobbles with the wave
+    normals. Use plane_grid(...) for the mesh (GX-T18). Returns the mob;
+    mob._fx_rig.float_on(duck) makes things ride the waves."""
+    pts = np.asarray(mob.points)
+    z0 = float(pts[:, 2].mean()) if plane_z is None else float(plane_z)
+    rig = _WaterRig(mob, scene, z0, amp, wavelength, speed, direction, wobble)
+    if hasattr(mob, "set_stroke"):
+        mob.set_stroke(width=0)
+    mob.paint = mob.paint.but(texture=rig.cam2)
+    mob._fx_rig = rig
+    return mob
+
+
 def cinematic(camera, bloom=0.1, agx=True, exposure=1.0, ao=0.0):
     """One-liner post look: glow + filmic tone mapping on the scene camera."""
     camera.bloom = bloom

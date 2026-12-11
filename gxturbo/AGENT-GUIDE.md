@@ -358,3 +358,15 @@ subdivision → huge tall tris → glassify SSR goes blocky (GX-T18 relative);
 fix with `| remesh(0.07) | smooth(40)` (Surface-Nets; leaves slight vertical
 rib normals — acceptable 'fluted glass' look, or revolve a dense profile).
 GPL-3.0: use as external tool only, never vendor its code into the kit.
+
+## waterize — living water (GX-Eevee trick #3)
+    pool = plane_grid(-12,12,-9,9,0,nx=72,ny=50)
+    waterize(pool, scene, amp=0.07, wavelength=3.0, speed=1.2, wobble=0.05)
+    pool._fx_rig.float_on(duck, drift=(0.25,0.1))   # anything rides the waves
+Mechanics: REAL geometry waves (sum of 3 directional sines displaces vertices
+every frame — mob.points IS writable per frame) + the mirror rig projection,
+plus UVs wobbled by the analytic wave normals. float_on() samples the same
+wave field, so floaters bob in sync with the surface.
+Notes: water shows the mirrored SCENE — empty black sky = black water (dress
+the far side or accept the night look). Dense grid required (GX-T18).
+Measured: 72x50 grid + duck + shadows, 4 s clip 480p = 131 s sandbox CPU.
