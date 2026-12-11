@@ -205,3 +205,17 @@ make_glass() translucent+reflective look; make_metal() mirror/brushed.
 Tips: set_stroke(width=0) on Spheres (wireframe otherwise); ONE EnvironmentLight
 per scene; HONEST LIMIT: no refraction/transmission — glass look, not glass optics.
 Night-neon frame is the best showcase visual so far (demo_light_night_neon.mp4).
+
+### Trap GX-T14: transparent objects go BLACK against the void; close walls eat the camera
+Two lessons from the first real commissioned scene (20 s table/beaker/globe):
+(1) A translucent mesh over the empty black background renders as a dark "lid"
+    (thin alpha over black = black). ALWAYS give glass something behind it —
+    a backdrop room (big soft-grey walls + floor planes) or an HDR environment.
+(2) Size that room to the CAMERA ORBIT, not the subject: walls at y=8 put the
+    orbiting/zooming camera BEHIND them (whole frames of flat grey). Keep walls
+    ~25 units out for a tabletop scene.
+Camera journeys: set_camera_orientation + begin/stop_ambient_camera_rotation +
+move_camera(phi,theta,zoom,frame_center,run_time) chain works exactly like CE.
+Recipe lives in the scene file: beaker=tube mesh, water=inner tube+surface disc
+(water opacity .5 reads better than glass .16), globe=make_glass(Sphere).
+20 s 480p24 with EnvironmentLight+Sun+Point ~= 210 s sandbox.
