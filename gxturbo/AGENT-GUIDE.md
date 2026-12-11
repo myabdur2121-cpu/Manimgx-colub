@@ -48,3 +48,19 @@ subpath order (3 pure-color squares rendered B,G,R instead of R,G,B; a 24-square
 grid showed cross-block gradients). Engine-side ordering not yet decoded.
 WORKAROUND until then: color buckets — one bound VMobject per color family
 (e.g. 10 buckets x 1,000 shapes still collapses 10,000 -> 10 mobjects).
+
+## T4 GPU benchmark (2026-12-11, session 'gx', adapter verified "Tesla T4 DiscreteGpu Vulkan")
+Same scenes as sandbox table (48 frames, 480p24):
+
+| scene                      | sandbox CPU | Colab T4 | lesson |
+|---|---|---|---|
+| classic 2,000 moving Cubes | 94.6 s | **124.3 s — SLOWER!** | GPU cannot help a Python-bound scene; Colab's CPU is weaker than the sandbox's. The definitive proof of the diagnosis. |
+| bound 2,000                | 4.4 s  | 2.8 s | |
+| bound 2,000 independent    | 3.5 s  | 2.8 s | |
+| bound 20,000 independent   | 6.8 s (OOM at 20k? no: 6.8 was static; moving 20k OOM'd sandbox) | **6.7 s, no OOM** (12 GB RAM) | |
+| bound 2,000 + sun/shadows/AO | 17.3 s | **7.6 s (2.3x)** | shadows/AO are the GPU-heavy part — exactly where T4 pays. |
+
+Rule of thumb: unlit bound scenes are already near engine-floor in the sandbox;
+go to T4 when you turn on shadows/AO, scale past sandbox RAM, or render long/1080p.
+GPU env recipe for headless CLI = colab/diagnostics.py manifests
+(VK_DRIVER_FILES + __EGL_VENDOR_LIBRARY_FILENAMES + LD_LIBRARY_PATH=/usr/lib64-nvidia).
