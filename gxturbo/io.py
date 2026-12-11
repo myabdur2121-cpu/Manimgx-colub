@@ -20,8 +20,12 @@ def _as_parts(scene):
     return [scene]
 
 
-def load_model(path, size=None, ground=True, center=True, up="y"):
+def load_model(path, size=None, ground=True, center=True, up="y", exclude=()):
+    """exclude: name substrings to skip (e.g. exclude=("skbox",) drops a baked skybox)."""
     parts_in = [p for p in _as_parts(trimesh.load(path)) if isinstance(p, trimesh.Trimesh)]
+    if exclude:
+        parts_in = [p for p in parts_in
+                    if not any(e in str(p.metadata.get("name", "")) for e in exclude)]
     if not parts_in:
         raise ValueError(f"no mesh geometry found in {path}")
 
@@ -63,6 +67,7 @@ def load_model(path, size=None, ground=True, center=True, up="y"):
                 vcols = None
         mob = m.MeshMobject(v, tris, vertex_colors=vcols, uvs=uvs, texture=tex)
         mob.set_material(m.Material())
+        mob.model_name = str(p.metadata.get("name", ""))
         mobs.append(mob)
     return mobs
 

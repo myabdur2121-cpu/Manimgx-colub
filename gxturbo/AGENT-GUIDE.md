@@ -74,3 +74,13 @@ optional size normalize. Real textures pass through (MeshMobject takes uvs= + te
 as a (h,w,4) uint8 array; flip V: uv_row = 1 - v). `describe(path)` prints parts/extents
 before loading. Proof: Khronos Duck.glb — textured, shadowed, grounded on first try
 (4.6 s render, sandbox 480p).
+
+### Multi-part import (proven on Khronos VC.glb — a 167-part virtual city)
+`load_model()` keeps the model's own layout (shared frame math across parts) and
+tags each mobject with `.model_name`. New arg `exclude=("skbox",)` skips parts by
+name substring — ESSENTIAL for models that ship a baked skybox (a giant textured
+box that swallows the camera; the first render was "inside the sunset wall").
+Workflow: `describe(path)` first -> spot junk parts (skybox, huge extents) ->
+load with exclude. 159 textured parts + sun shadows: 48 frames in 11 s (sandbox).
+Parts render as separate mobjects (textures differ per part -> can't be one
+Material); binding imported parts into crowds = next ladder step.
