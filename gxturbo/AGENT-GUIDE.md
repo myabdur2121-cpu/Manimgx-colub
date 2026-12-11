@@ -142,3 +142,29 @@ shadows, 3.5 s clip in 24 s sandbox.
 HONEST LIMIT (v1): no cube-vs-cube collision — bodies pass through each other
 (fine for rain/confetti/fountains/debris; piles/stacks need a broadphase grid =
 v2, build it when a real video demands it, per the living-tool rule).
+
+## Physics v2 — the real toolbox (2026-12-11)
+physics.py grew from 5 rules to a layered library (all still (N,3) table math):
+  FORCES (composable list): Gravity(g,dir) | Wind(v,gust,freq) | Vortex(swirl,
+    pull,lift,core,gain,ceiling) | Attractor(point,mu) point-gravity | Turbulence
+  CONTACT: floor+walls (v1) PLUS object-object collisions — radius= turns on
+    sphere contacts via scipy cKDTree broadphase + impulse response (restitution=).
+    900 poured cubes now form a REAL PILE instead of passing through each other.
+  SPIN: spin=True gives every instance an angular velocity; stamps tumble via
+    vectorized Rodrigues rotation (debris looks alive).
+  BRAINS: Flock(radius,separation,alignment,cohesion,home,homing,vmin,vmax) —
+    boids as a force; birds cluster into a wandering murmuration.
+Measured (480p24 sandbox, lit+shadows): pile 900 w/ collisions 4s clip -> ~28 s;
+tornado 2,200 w/ spin 4s -> 20.6 s; flock 600 5s -> 16.4 s.
+
+### Trap GX-T11: force-push vortices fling bodies outward
+Adding tangential ACCELERATION builds speed until centrifugal runaway empties the
+scene. Model a tornado as a WIND FIELD instead: steer velocity toward a target
+spiral flow, acc=(v_target-vel)*gain. (Same lesson for any swirling field.)
+
+### Trap GX-T12: multiple heavy scenes in ONE python process OOM the sandbox
+lavapipe+mobject memory accumulates across Scene().render() calls; the 3rd scene
+died at 2 GB. Render one scene per process (separate python invocations).
+
+v3 backlog (living-tool: build when a video needs it): box-accurate contacts /
+stacking, ropes & cloth (spring networks), SPH fluid puddles, breakable joints.

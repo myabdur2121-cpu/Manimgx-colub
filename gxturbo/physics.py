@@ -1,41 +1,156 @@
-"""gxturbo.physics — vectorized physics for bound crowds (BoxWorld / ModelCrowd).
+"""gxturbo.physics v2 — a real (still vectorized) physics toolbox for bound crowds.
 
-Physics here is just per-frame table math on (N,3) arrays — no per-object Python:
+Layers:
+  FORCES   composable accelerations: Gravity, Wind, Vortex, Attractor, Turbulence
+  CONTACT  floor/walls restitution + friction (v1), object-object collisions
+           (sphere model, cKDTree broadphase) when radius= is given
+  SPIN     per-instance angular velocity (tumbling debris) via vectorized Rodrigues
+  BRAINS   Flock — boids steering (separation/alignment/cohesion) as a force
 
-    world = BoxWorld(sizes, positions, colors)
-    phys  = Physics(world, gravity=9.8, bounce=0.6)
-    self.add(phys.attach().mobject)            # rain / fountains / crashes
+All of it is per-frame (N,3) table math. Works on BoxWorld / ModelCrowd
+(.pos/.vel/._verts()/.mobject; stamps at ._base or ._stamp for spin).
 
-Features (v1, living-tool: extend when a real video needs more):
-  gravity        pull on z            vel[:,2] -= g*dt
-  floor bounce   restitution < 1      vel[:,2] = -vel[:,2]*bounce at z=floor
-  friction       horizontal damp on ground contact
-  drag           air damp             vel *= 1-drag*dt
-  walls          reflect at |x|,|y| > walls
-Works on any object with .pos (N,3), .vel (N,3), .mobject and ._verts().
+    phys = Physics(world, forces=[Gravity(), Wind((2,0,0), gust=.5)],
+                   radius=0.2, bounce=.5, spin=True)
+    self.add(phys.attach().mobject)
 """
 import numpy as np
+try:
+    from scipy.spatial import cKDTree
+except ImportError:          # collisions/flock then unavailable
+    cKDTree = None
 
 
+# ---------------- forces ----------------
+class Gravity:
+    def __init__(self, g=9.8, direction=(0, 0, -1)):
+        self.a = np.asarray(direction, float) * g
+    def __call__(self, pos, vel, t):
+        return self.a
+
+class Wind:
+    """Steady push + optional sinusoidal gusting."""
+    def __init__(self, vector, gust=0.0, freq=1.0):
+        self.v = np.asarray(vector, float); self.gust, self.freq = gust, freq
+    def __call__(self, pos, vel, t):
+        return self.v * (1.0 + self.gust * np.sin(t * self.freq * 2 * np.pi))
+
+class Vortex:
+    """Tornado as a WIND FIELD: velocities steer toward a target spiral flow.
+    (Pure force-push version flings bodies outward — centrifugal runaway.)"""
+    def __init__(self, center=(0, 0), swirl=10.0, pull=3.0, lift=5.0,
+                 core=2.0, gain=3.0, ceiling=10.0):
+        self.c = np.asarray(center, float)
+        self.swirl, self.pull, self.lift = swirl, pull, lift
+        self.core, self.gain, self.ceiling = core, gain, ceiling
+    def __call__(self, pos, vel, t):
+        d = pos[:, :2] - self.c
+        r = np.linalg.norm(d, axis=1, keepdims=True) + 1e-9
+        u = d / r
+        tang = np.column_stack([-u[:, 1], u[:, 0]])
+        fall = self.core / (self.core + r)
+        vt = np.zeros_like(pos)                       # target flow
+        vt[:, :2] = tang * self.swirl * fall - u * self.pull
+        vt[:, 2] = self.lift * fall[:, 0] * np.clip(1 - pos[:, 2] / self.ceiling, 0, 1)
+        return (vt - vel) * self.gain
+
+class Attractor:
+    """Point gravity (planets, magnets): a = mu * (p-x)/|p-x|^3, softened."""
+    def __init__(self, point, mu=30.0, soft=0.5):
+        self.p = np.asarray(point, float); self.mu, self.soft = mu, soft
+    def __call__(self, pos, vel, t):
+        d = self.p - pos
+        r2 = (d * d).sum(1, keepdims=True) + self.soft ** 2
+        return self.mu * d / r2 ** 1.5
+
+class Turbulence:
+    """Cheap smooth noise — per-axis sines with per-instance phase."""
+    def __init__(self, strength=3.0, freq=0.7, seed=0):
+        self.s, self.f, self.seed = strength, freq, seed
+        self._phase = None
+    def __call__(self, pos, vel, t):
+        if self._phase is None or len(self._phase) != len(pos):
+            self._phase = np.random.default_rng(self.seed).uniform(0, 6.283, (len(pos), 3))
+        return self.s * np.sin(2 * np.pi * self.f * t + self._phase + pos * 0.35)
+
+class Flock:
+    """Boids steering as a force: separation + alignment + cohesion + homing."""
+    def __init__(self, radius=1.5, separation=8.0, alignment=2.0, cohesion=1.5,
+                 home=(0, 0, 6), homing=0.6, vmin=2.0, vmax=6.0):
+        self.r, self.ws, self.wa, self.wc = radius, separation, alignment, cohesion
+        self.home, self.wh = np.asarray(home, float), homing
+        self.vmin, self.vmax = vmin, vmax
+    def __call__(self, pos, vel, t):
+        n = len(pos)
+        acc = (self.home - pos) * self.wh
+        if cKDTree is not None:
+            pairs = cKDTree(pos).query_pairs(self.r, output_type="ndarray")
+            if len(pairs):
+                i, j = pairs[:, 0], pairs[:, 1]
+                d = pos[j] - pos[i]
+                dist = np.linalg.norm(d, axis=1, keepdims=True) + 1e-9
+                push = d / dist / dist                   # 1/r separation
+                np.add.at(acc, i, -self.ws * push)
+                np.add.at(acc, j, +self.ws * push)
+                dv = vel[j] - vel[i]
+                np.add.at(acc, i, +self.wa * dv); np.add.at(acc, j, -self.wa * dv)
+                np.add.at(acc, i, +self.wc * d);  np.add.at(acc, j, -self.wc * d)
+        return acc
+    def clamp(self, vel):
+        sp = np.linalg.norm(vel, axis=1, keepdims=True) + 1e-9
+        return vel / sp * np.clip(sp, self.vmin, self.vmax)
+
+
+# ---------------- the stepper ----------------
 class Physics:
-    def __init__(self, world, gravity=9.8, floor=0.0, bounce=0.55,
-                 friction=0.1, drag=0.0, walls=None):
-        self.w = world
-        self.gravity, self.floor, self.bounce = gravity, floor, bounce
-        self.friction, self.drag, self.walls = friction, drag, walls
+    def __init__(self, world, forces=None, floor=0.0, bounce=0.55, friction=0.1,
+                 walls=None, radius=None, restitution=0.4, spin=False, seed=0):
+        self.w, self.t = world, 0.0
+        self.forces = list(forces) if forces is not None else [Gravity()]
+        self.floor, self.bounce, self.friction, self.walls = floor, bounce, friction, walls
+        self.radius, self.restitution = radius, restitution
+        self._stamps = getattr(world, "_stamp", None)
+        if self._stamps is None:
+            self._stamps = getattr(world, "_base", None)
+        self.omega = None
+        if spin:
+            rng = np.random.default_rng(seed)
+            self.omega = rng.uniform(-3, 3, (len(world.pos), 3))
 
     def step(self, dt):
-        w = self.w
-        w.vel[:, 2] -= self.gravity * dt
-        if self.drag:
-            w.vel *= max(0.0, 1.0 - self.drag * dt)
+        w, t = self.w, self.t
+        acc = np.zeros_like(w.pos)
+        flock = None
+        for f in self.forces:
+            acc = acc + f(w.pos, w.vel, t)
+            if isinstance(f, Flock):
+                flock = f
+        w.vel += acc * dt
+        if flock is not None:
+            w.vel = flock.clamp(w.vel)
         w.pos += w.vel * dt
-        below = w.pos[:, 2] < self.floor                 # floor contact
+
+        if self.radius is not None and cKDTree is not None:     # collisions
+            r2 = 2 * self.radius
+            pairs = cKDTree(w.pos).query_pairs(r2, output_type="ndarray")
+            if len(pairs):
+                i, j = pairs[:, 0], pairs[:, 1]
+                d = w.pos[j] - w.pos[i]
+                dist = np.linalg.norm(d, axis=1, keepdims=True) + 1e-9
+                nrm = d / dist
+                overlap = (r2 - dist) * 0.5
+                np.add.at(w.pos, i, -nrm * overlap); np.add.at(w.pos, j, +nrm * overlap)
+                vn = ((w.vel[j] - w.vel[i]) * nrm).sum(1, keepdims=True)
+                hit = vn[:, 0] < 0
+                imp = -(1 + self.restitution) * vn[hit] * 0.5 * nrm[hit]
+                np.add.at(w.vel, i[hit], -imp); np.add.at(w.vel, j[hit], +imp)
+
+        below = w.pos[:, 2] < self.floor                         # floor
         if below.any():
             w.pos[below, 2] = self.floor
             w.vel[below, 2] = -w.vel[below, 2] * self.bounce
             w.vel[below, :2] *= max(0.0, 1.0 - self.friction)
-            tiny = below & (np.abs(w.vel[:, 2]) < 0.15)  # settle, stop jitter
+            tiny = below & (np.abs(w.vel[:, 2]) < 0.15)
             w.vel[tiny, 2] = 0.0
         if self.walls is not None:
             e = float(self.walls)
@@ -44,6 +159,17 @@ class Physics:
                 if out.any():
                     w.pos[out, ax] = np.sign(w.pos[out, ax]) * e
                     w.vel[out, ax] *= -self.bounce
+
+        if self.omega is not None and self._stamps is not None:  # tumbling
+            ang = np.linalg.norm(self.omega, axis=1, keepdims=True) * dt + 1e-12
+            ax = self.omega / ang * dt
+            ax /= np.linalg.norm(ax, axis=1, keepdims=True) + 1e-12
+            c, s = np.cos(ang)[:, None], np.sin(ang)[:, None]
+            V = self._stamps
+            av = np.cross(np.broadcast_to(ax[:, None], V.shape), V)
+            ad = (V * ax[:, None]).sum(2, keepdims=True)
+            V[:] = V * c + av * s + ax[:, None] * ad * (1 - c[:, 0, None])
+        self.t += dt
 
     def attach(self):
         def drive(mo, dt):
