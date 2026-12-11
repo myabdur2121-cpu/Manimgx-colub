@@ -379,6 +379,11 @@ Notes: water shows the mirrored SCENE — empty black sky = black water (dress
 the far side or accept the night look). Dense grid required (GX-T18).
 choppy shifts edge vertices sideways → pool rim goes jagged: make the grid
 larger than the visible frame or hide the rim behind banks.
+Designer gloss defaults (user-approved): mirrorize 0.90; waterize auto —
+0.85 calm / 0.75 when choppy>0.4 (broken water scatters light). Override
+with gloss=. Live mood ramp: rig.amp/.choppy/.gloss are plain floats —
+an updater can raise a storm mid-shot (see video_windrise_pond.mp4,
+calm->sea in one take, 6.5 s clip, 248 s sandbox).
 Measured: 72x50 grid + duck + shadows, 4 s clip 480p = 131 s pond / 130 s sea.
 
 ### GX-T19 — AgX fades colors; texture cameras bypass main tone mapping (MEASURED)

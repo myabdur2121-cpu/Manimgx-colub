@@ -225,7 +225,7 @@ def plane_grid(x0, x1, y0, y1, z=0.0, nx=40, ny=28):
     return m.MeshMobject(v, np.array(t))
 
 
-def mirrorize(mob, scene, plane_z=None, gloss=1.0, tint=None):
+def mirrorize(mob, scene, plane_z=None, gloss=0.9, tint=None):
     """ANY horizontal MeshMobject becomes a REAL planar mirror / water /
     wet floor: it shows the live mirrored view of the scene (Eevee's planar
     reflection trick), camera-orbit-proof. plane_z defaults to the mesh's z."""
@@ -349,7 +349,7 @@ class _WaterRig:
 
 def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
              direction=(1.0, 0.35), wobble=0.045,
-             seed=None, waves=None, choppy=0.0, gloss=1.0):
+             seed=None, waves=None, choppy=0.0, gloss=None):
     """ANY dense horizontal plane mesh becomes living water: geometric waves
     (3 directional sines) + planar reflection that wobbles with the wave
     normals. Use plane_grid(...) for the mesh (GX-T18). Returns the mob;
@@ -359,6 +359,8 @@ def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
     travel faster). choppy=0..1 → Gerstner crest sharpening."""
     pts = np.asarray(mob.points)
     z0 = float(pts[:, 2].mean()) if plane_z is None else float(plane_z)
+    if gloss is None:                       # designer defaults (user-approved):
+        gloss = 0.75 if choppy > 0.4 else 0.85  # broken water scatters more
     rig = _WaterRig(mob, scene, z0, amp, wavelength, speed, direction, wobble,
                     seed=seed, n_waves=waves, choppy=choppy, gloss=gloss)
     if hasattr(mob, "set_stroke"):
