@@ -470,3 +470,7 @@ per-tri cost (T↑), the same fit pushes B\* up — refit per world class, not p
 (3) repeated `.render()` calls in one kernel are fine for SCENE re-exec (module unchanged);
 (4) HUD Text: keep labels short / font ≤21 at 480p or the right side leaves the screen;
 (5) merged blocks need no restart between B values — rebuild is 0.5 s, iterate freely.
+**Sprint-2b addendum (HD):** at 1080p the per-frame floor jumps to ~40 ms (6× pixel
+readback+encode), shrinking the *relative* python win — 480p 9.6 ms vs 1080p 44 ms for the
+same instanced scene. Trap: colab kernel namespace does NOT persist between `colab exec`
+calls — print everything you need, or re-derive from file mtimes/timestamps.
