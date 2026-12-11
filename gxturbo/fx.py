@@ -330,6 +330,32 @@ class _WaterRig:
         uv[:, 1] -= self.wobble * (n @ up)
         self.mob.uvs = uv
 
+    @property
+    def storm(self):
+        return getattr(self, "_storm", 0.0)
+
+    @storm.setter
+    def storm(self, k):
+        self._storm = min(1.0, max(0.0, float(k)))
+        self.amp, self.choppy, self.wobble, self.gloss = _storm_params(self._storm)
+
+    def blow(self, target, over=3.0):
+        """Smoothly turn the storm dial to `target` across `over` seconds
+        (ease-in-out). Installs a self-removing updater on the water mesh."""
+        start, t = self.storm, {"v": 0.0}
+        target = min(1.0, max(0.0, float(target)))
+
+        def upd(mo, dt=0.0):
+            t["v"] += dt
+            u = min(1.0, t["v"] / max(over, 1e-6))
+            e = u * u * (3 - 2 * u)            # smoothstep
+            self.storm = start + (target - start) * e
+            if u >= 1.0:
+                mo.remove_updater(upd)
+            return mo
+        self.mob.add_updater(upd)
+        return self
+
     def float_on(self, mob, bob=1.0, drift=None):
         """Make ANY mobject ride the waves at its own (x, y)."""
         base_z = None
@@ -347,9 +373,21 @@ class _WaterRig:
         return mob
 
 
+def _storm_params(k):
+    """One 0..1 dial -> matched wave+reflection character.
+    0 = glass mirror pond, 1 = full storm. Phase-continuous (safe to ramp
+    live): touches amp/choppy/wobble/gloss only, never the wave set/speeds."""
+    k = min(1.0, max(0.0, float(k)))
+    amp    = 0.012 + 0.14 * k ** 1.3
+    choppy = 0.0 if k < 0.2 else 0.85 * (k - 0.2) / 0.8
+    wobble = 0.02 + 0.08 * k
+    gloss  = 0.90 - 0.20 * k          # rougher water scatters -> dimmer mirror
+    return amp, choppy, wobble, gloss
+
+
 def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
              direction=(1.0, 0.35), wobble=0.045,
-             seed=None, waves=None, choppy=0.0, gloss=None):
+             seed=None, waves=None, choppy=0.0, gloss=None, storm=None):
     """ANY dense horizontal plane mesh becomes living water: geometric waves
     (3 directional sines) + planar reflection that wobbles with the wave
     normals. Use plane_grid(...) for the mesh (GX-T18). Returns the mob;
@@ -359,6 +397,9 @@ def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
     travel faster). choppy=0..1 → Gerstner crest sharpening."""
     pts = np.asarray(mob.points)
     z0 = float(pts[:, 2].mean()) if plane_z is None else float(plane_z)
+    if storm is not None:                   # the one-dial mode
+        seed = 3 if seed is None else seed
+        waves = 7 if waves is None else waves
     if gloss is None:                       # designer defaults (user-approved):
         gloss = 0.75 if choppy > 0.4 else 0.85  # broken water scatters more
     rig = _WaterRig(mob, scene, z0, amp, wavelength, speed, direction, wobble,
@@ -366,6 +407,8 @@ def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
     if hasattr(mob, "set_stroke"):
         mob.set_stroke(width=0)
     mob.paint = mob.paint.but(texture=rig.cam2)
+    if storm is not None:
+        rig.storm = storm
     mob._fx_rig = rig
     return mob
 

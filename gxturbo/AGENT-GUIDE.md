@@ -401,3 +401,13 @@ Two consequences, both fixed:
      reflections (cheap Fresnel) — user prefers full-bright.
 Verification pattern: hue-mask the subject above/below the waterline, compare
 mean RGB + HSV saturation against the texture's true color. Numbers, not eyes.
+
+### storm= — the ONE-DIAL water (user-designed API)
+    waterize(pool, scene, storm=0.0)   # 0 = glass mirror ... 1 = full storm
+    rig.blow(1.0, over=2.6)            # smoothstep ramp, self-removing updater
+    rig.storm = 0.4                    # or set it directly / from any updater
+One 0..1 number drives amp/choppy/wobble/gloss together (_storm_params),
+phase-continuous (wave set & speeds fixed at init), so live ramps never pop.
+Mapping: amp .012->.152, choppy 0 (below .2) ->.85, gloss .90->.70.
+Proof: video_storm_dial.mp4 — mirror -> storm -> calm in ONE take (7 s clip,
+263 s sandbox 480p).
