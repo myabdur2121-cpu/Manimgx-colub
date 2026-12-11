@@ -84,3 +84,20 @@ Workflow: `describe(path)` first -> spot junk parts (skybox, huge extents) ->
 load with exclude. 159 textured parts + sun shadows: 48 frames in 11 s (sandbox).
 Parts render as separate mobjects (textures differ per part -> can't be one
 Material); binding imported parts into crowds = next ladder step.
+
+## .blend -> GX bridge (gxturbo/blend.py, added 2026-12-11)
+`blend2glb("scene.blend")` shells a headless Blender to export GLB (1.5 s for a
+small scene), then `load_model()` eats it. Blender discovery: arg -> $BLENDER_BIN
+-> PATH -> /home/user/.cache/blender/blender-*/blender. Conversion is CPU-only —
+no GPU/Colab needed. Sandbox install recipe:
+  curl -sL -o b.tar.xz https://download.blender.org/release/Blender5.2/blender-5.2.5-linux-x64.tar.xz
+  tar xJf b.tar.xz -C ~/.cache/blender/   # + apt install libxkbcommon0 libsm6
+Verified end-to-end: .blend (Suzanne + house, Principled BSDF colors) -> glb -> GX
+render with correct colors, ground-snap, shadows.
+
+### Trap GX-T9: material colors arrive as baseColorFactor, NOT textures/vertex colors
+A Blender material with a plain Base Color exports as glTF baseColorFactor (a
+4-number factor on the material, no image). First render came out ALL WHITE.
+io.py now reads it: texture image -> uvs+texture; else baseColorFactor -> tiled
+vertex_colors; else trimesh to_color() fallback. If an import looks white, check
+which of the three the file actually uses (describe() + vis.material).

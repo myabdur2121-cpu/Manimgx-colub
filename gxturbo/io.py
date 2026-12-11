@@ -60,11 +60,18 @@ def load_model(path, size=None, ground=True, center=True, up="y", exclude=()):
                 uvs = np.asarray(vis.uv, dtype=float)
                 uvs = np.column_stack([uvs[:, 0], 1.0 - uvs[:, 1]])   # glTF v -> image row
         if tex is None:
-            try:
-                vc = vis.to_color().vertex_colors
-                vcols = np.asarray(vc, dtype=float)[:, :4] / 255.0
-            except Exception:
-                vcols = None
+            base = getattr(getattr(vis, "material", None), "baseColorFactor", None)
+            if base is not None:
+                rgba = np.asarray(base, dtype=float)
+                if rgba.max() > 1.0:          # bytes -> 0..1
+                    rgba = rgba / 255.0
+                vcols = np.tile(rgba, (len(v), 1))
+            else:
+                try:
+                    vc = vis.to_color().vertex_colors
+                    vcols = np.asarray(vc, dtype=float)[:, :4] / 255.0
+                except Exception:
+                    vcols = None
         mob = m.MeshMobject(v, tris, vertex_colors=vcols, uvs=uvs, texture=tex)
         mob.set_material(m.Material())
         mob.model_name = str(p.metadata.get("name", ""))
