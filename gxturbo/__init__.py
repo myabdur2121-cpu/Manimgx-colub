@@ -25,3 +25,5 @@ from .optics import OpticsLab, wavelength_to_rgb
 from .energy import EnergyMeter
 
 from .world import World
+from .partition import MeshBank, grid_labels, fit_cost_model, optimal_blocks, flat_cone, hex_to_rgba
+from .meter import CostMeter

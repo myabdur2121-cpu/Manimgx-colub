@@ -455,3 +455,18 @@ HUD overlay = scene.add_fixed_in_frame_mobjects(t) (the property set is DERIVED
 kernel caches gxturbo — colab restart-kernel after re-upload.
 Render-budget rules: probe ladder 1-frame -> 3 s mini -> final 480p24 6–10 s;
 ONE big render per sprint, announce estimate first; >60 s jobs = poll, never block.
+
+## Sprint-2b — Instancing + measured U-curve (2026-10-05)
+**API:** `bank=MeshBank(); bank.add(verts,tris,rgba)…; blocks=bank.build_blocks(B)` →
+few MeshMobjects, same pixels. `fit_cost_model([(B,ms)...], n_tris)` → (c0,α,β);
+`optimal_blocks(α,β,n_tris)` → B\*=(βT/2α)^(2/3). `CostMeter`: phase("build") ctx +
+frame_tick() + report() — every wall second itemized.
+**Measured (T4 480p24, 8078 obj / 114k tris):** naive OFF 726–873 ms; naive cull ON 25–54 ms;
+instanced B\*=25 + cull **9.6 ms**; build 36.4 s → **0.5 s**. Fit: c0=3.1 ms, α=0.31 µs/blk,
+β·T=0.09 ms → B\*=27; bottom is FLAT 1→1024 at this tri budget (bare boxes). With heavier
+per-tri cost (T↑), the same fit pushes B\* up — refit per world class, not per scene.
+**Traps:** (1) colab kernel caches *negative* import lookups — after extracting new dirs run
+`importlib.invalidate_caches()`; (2) `colab upload` needs explicit REMOTE path arg;
+(3) repeated `.render()` calls in one kernel are fine for SCENE re-exec (module unchanged);
+(4) HUD Text: keep labels short / font ≤21 at 480p or the right side leaves the screen;
+(5) merged blocks need no restart between B values — rebuild is 0.5 s, iterate freely.
