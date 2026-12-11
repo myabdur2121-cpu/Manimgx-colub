@@ -277,3 +277,27 @@ tube all glassified by the same call, 3 s orbiting clip, 48 s sandbox
 (3 live texture cameras + shadows). Strokes auto-zeroed.
 Pattern for future fx: the API verb takes (mob, scene) — never builds its own
 geometry. Same rig will drive mirrors/portals next.
+
+## PHYSICS WALL (user mandate 2026-12-11: "full physics wall — gravity, motion,
+## light ray & optics, energy, laws, shading")
+Visual fakes are NOT enough for this user — he wants the actual LAWS computed.
+Brick 1 — mechanics: PhysicsWorld (gravity/motion/collisions/forces). DONE.
+Brick 2 — optics: gxturbo.optics.OpticsLab. REAL geometric optics on ANY mesh:
+    lab = OpticsLab(scene)
+    lab.add_glass(any_mesh, ior=1.52, dispersion=0.02)  # Snell + Cauchy
+    lab.add_mirror(any_mesh)                            # law of reflection
+    lab.add_screen(any_mesh)                            # absorber, rays stop
+    lab.shoot(o, d) / shoot_white(o, d, n=7) / shoot_parallel(c, d, width, n)
+  Möller–Trumbore vs mesh triangles; Snell, TIR, dispersion → prisms really
+  make rainbows, ellipsoid lenses really focus, mirrors really obey θin=θout.
+  Rays drawn as UNLIT thin cylinders (never set_material) → glow with bloom.
+Brick 3 — energy: gxturbo.energy.EnergyMeter(world): .kinetic/.potential/.total
+  (½mv², mgh over heroes+crowds) + .bars(scene) live KE/PE/E HUD bars.
+Backlog bricks: waves/oscillation, electricity/magnetism field lines,
+  thermodynamics, momentum visualizer, Kepler orbits.
+
+### GX-T17 — register optics bodies BEFORE shooting
+Rays are traced at shoot() time, not per frame. A mirror added after shoot()
+is invisible to the ray (it passes straight through). Build + add_glass/
+add_mirror/add_screen EVERYTHING, then shoot. (Cost: trace is instant;
+re-shoot after moving a body by clearing lab.beams and shooting again.)

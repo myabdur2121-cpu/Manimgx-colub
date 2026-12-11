@@ -21,3 +21,5 @@ from .scatter import ModelCrowd
 from .light import beam, make_glass, make_metal
 from .props import glass_vessel
 from .fx import glassify, screenify, cinematic
+from .optics import OpticsLab, wavelength_to_rgb
+from .energy import EnergyMeter
