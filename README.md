@@ -1,4 +1,11 @@
-# Manimgx-colub
+# manimgx-kit
+
+**Two doors:**
+1. **Run ManimGX fast on Colab's T4 GPU** -> [`colab/`](colab/) (GPU profile, `%%manimgx` magic, batch render) — the original Manimgx-colub, unchanged. Old links redirect here.
+2. **Build BIG 3D worlds that render fast** -> [`gxturbo/`](gxturbo/) (bind thousands of objects into one mesh; measured 27x on moving 2,000-box scenes; independent per-instance motion, sun+shadows+AO friendly). Start with [`gxturbo/AGENT-GUIDE.md`](gxturbo/AGENT-GUIDE.md).
+
+---
+
 
 A Google Colab GPU profile and sequential render helper for [ManimGX](https://github.com/academa-labs/manimgx).
 
