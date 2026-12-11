@@ -380,3 +380,19 @@ the far side or accept the night look). Dense grid required (GX-T18).
 choppy shifts edge vertices sideways → pool rim goes jagged: make the grid
 larger than the visible frame or hide the rim behind banks.
 Measured: 72x50 grid + duck + shadows, 4 s clip 480p = 131 s pond / 130 s sea.
+
+### GX-T19 — AgX fades colors; texture cameras bypass main tone mapping (MEASURED)
+User caught it by eye; pixel measurement confirmed. Duck texture true body
+color RGB(255,207,0), saturation 1.0. Same frame, same lights:
+  real duck under AgX     : RGB(183,160, 93)  sat 0.49   <- faded, blue veil
+  reflection (no AgX)     : RGB(212,187, 53)  sat 0.75
+  real duck, linear       : RGB(240,221, 53)  sat 0.78   <- closest to truth
+Two consequences, both fixed:
+  1. House style: cinematic() now defaults agx=False (vivid). Opt into
+     agx=True only for harsh-light realism, knowing saturation drops ~35%.
+  2. Mirror/water texture cameras now _sync_post() the MAIN camera's
+     tone_mapping+exposure every frame, so object and reflection always
+     speak the same colour language. gloss= (default 1.0) optionally dims
+     reflections (cheap Fresnel) — user prefers full-bright.
+Verification pattern: hue-mask the subject above/below the waterline, compare
+mean RGB + HSV saturation against the texture's true color. Numbers, not eyes.

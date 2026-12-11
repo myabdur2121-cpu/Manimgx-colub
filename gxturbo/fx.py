@@ -170,12 +170,24 @@ def _screen_uv(pts, cam, tex=False):
     return np.column_stack([0.5 + x / W, v])
 
 
+def _sync_post(cam2, main, gloss=1.0):
+    """Texture cameras bypass the main camera's tone mapping (GX-T19) — copy
+    main's tone_mapping/exposure so object and reflection match; gloss<1
+    optionally dims the reflection (cheap Fresnel)."""
+    try:
+        cam2.tone_mapping = getattr(main, "tone_mapping", "linear")
+        cam2.exposure = getattr(main, "exposure", 1.0) * gloss
+    except Exception:
+        pass
+
+
 class _MirrorRig:
     """Planar reflection: texture camera = main camera mirrored about a plane;
     plane UVs = main-camera screen coords, u-flipped (exact for plane points)."""
 
-    def __init__(self, mob, scene, plane_z):
+    def __init__(self, mob, scene, plane_z, gloss=1.0):
         self.mob, self.scene, self.z0 = mob, scene, float(plane_z)
+        self.gloss = float(gloss)
         cam = scene.camera
         self.cam2 = m.Camera(three_d=True,
                              phi=cam.phi_tracker.get_value(),
@@ -193,6 +205,7 @@ class _MirrorRig:
         self.cam2.zoom_tracker.set_value(zoom)
         self.cam2.focal_distance_tracker.set_value(fd)
         self.cam2.frame.move_to(Cm)
+        _sync_post(self.cam2, cam, self.gloss)
         # exact: project plane points with the MIRRORED camera's own axes,
         # in texture convention (image v runs down)
         self.mob.uvs = _screen_uv(np.asarray(self.mob.points), self.cam2, tex=True)
@@ -212,13 +225,13 @@ def plane_grid(x0, x1, y0, y1, z=0.0, nx=40, ny=28):
     return m.MeshMobject(v, np.array(t))
 
 
-def mirrorize(mob, scene, plane_z=None, gloss=0.85, tint=None):
+def mirrorize(mob, scene, plane_z=None, gloss=1.0, tint=None):
     """ANY horizontal MeshMobject becomes a REAL planar mirror / water /
     wet floor: it shows the live mirrored view of the scene (Eevee's planar
     reflection trick), camera-orbit-proof. plane_z defaults to the mesh's z."""
     pts = np.asarray(mob.points)
     z0 = float(pts[:, 2].mean()) if plane_z is None else float(plane_z)
-    rig = _MirrorRig(mob, scene, z0)
+    rig = _MirrorRig(mob, scene, z0, gloss=gloss)
     if hasattr(mob, "set_stroke"):
         mob.set_stroke(width=0)
     mob.paint = mob.paint.but(texture=rig.cam2)
@@ -234,10 +247,11 @@ class _WaterRig:
     + planar reflection whose UVs wobble with the wave normals."""
 
     def __init__(self, mob, scene, z0, amp, wavelength, speed, direction, wobble,
-                 seed=None, n_waves=None, choppy=0.0):
+                 seed=None, n_waves=None, choppy=0.0, gloss=1.0):
         self.mob, self.scene, self.z0 = mob, scene, float(z0)
         self.amp, self.wobble, self.t = float(amp), float(wobble), 0.0
         self.choppy = float(choppy)
+        self.gloss = float(gloss)
         self.base = np.asarray(mob.points, float).copy()
         d = np.asarray(direction, float)[:2]
         d = d / max(np.linalg.norm(d), 1e-9)
@@ -307,6 +321,7 @@ class _WaterRig:
         self.cam2.zoom_tracker.set_value(zoom)
         self.cam2.focal_distance_tracker.set_value(fd)
         self.cam2.frame.move_to(Cm)
+        _sync_post(self.cam2, cam, self.gloss)
         uv = _screen_uv(pts, self.cam2, tex=True)
         # wave normal n = (-dzx, -dzy, 1)/|..| → lateral part wobbles the UVs
         n = np.column_stack([-dzx, -dzy, np.ones(len(pts))])
@@ -334,7 +349,7 @@ class _WaterRig:
 
 def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
              direction=(1.0, 0.35), wobble=0.045,
-             seed=None, waves=None, choppy=0.0):
+             seed=None, waves=None, choppy=0.0, gloss=1.0):
     """ANY dense horizontal plane mesh becomes living water: geometric waves
     (3 directional sines) + planar reflection that wobbles with the wave
     normals. Use plane_grid(...) for the mesh (GX-T18). Returns the mob;
@@ -345,7 +360,7 @@ def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
     pts = np.asarray(mob.points)
     z0 = float(pts[:, 2].mean()) if plane_z is None else float(plane_z)
     rig = _WaterRig(mob, scene, z0, amp, wavelength, speed, direction, wobble,
-                    seed=seed, n_waves=waves, choppy=choppy)
+                    seed=seed, n_waves=waves, choppy=choppy, gloss=gloss)
     if hasattr(mob, "set_stroke"):
         mob.set_stroke(width=0)
     mob.paint = mob.paint.but(texture=rig.cam2)
@@ -353,8 +368,11 @@ def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
     return mob
 
 
-def cinematic(camera, bloom=0.1, agx=True, exposure=1.0, ao=0.0):
-    """One-liner post look: glow + filmic tone mapping on the scene camera."""
+def cinematic(camera, bloom=0.1, agx=False, exposure=1.0, ao=0.0):
+    """One-liner post look: glow (+ optional AgX filmic tone mapping).
+    House style = agx=False: measured on the duck (GX-T19), AgX drops the
+    body saturation 0.78 -> 0.49 and lifts blue 53 -> 93 (grey veil). Use
+    agx=True only for harsh-light realistic scenes, knowing colors mute."""
     camera.bloom = bloom
     if agx:
         camera.tone_mapping = "agx"
