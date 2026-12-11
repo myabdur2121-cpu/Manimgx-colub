@@ -101,3 +101,13 @@ A Blender material with a plain Base Color exports as glTF baseColorFactor (a
 io.py now reads it: texture image -> uvs+texture; else baseColorFactor -> tiled
 vertex_colors; else trimesh to_color() fallback. If an import looks white, check
 which of the three the file actually uses (describe() + vis.material).
+
+## Import x binding: ModelCrowd (gxturbo/scatter.py, added 2026-12-11)
+`ModelCrowd(glb_path, positions, scales=, yaws=, tints=)` stamps an imported model
+N times into ONE MeshMobject (template: parts merged, z-up, ground-snapped,
+height-normalized to 1 so `scales` IS world height). Optional `.vel` + `.start(wrap=)`
+like BoxWorld. Colors: baseColorFactor/vertex colors survive; real textures do NOT
+(one mesh = one Material) — textured heroes stay classic. Proof: tree.blend ->
+blend2glb -> 2,000-tree forest (176k verts), scale/yaw/tint jitter, sun shadows,
+48 frames in 25 s sandbox, family=1. Full pipeline uses every gxturbo door:
+blend.py -> io.py -> scatter.py -> one lit scene.
