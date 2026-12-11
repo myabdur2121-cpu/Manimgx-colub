@@ -28,3 +28,23 @@ stay classic mobjects. Text/LaTeX/SVG are ALWAYS classic (bezier world, not mesh
 ## Colab/T4
 Rendering side of these scenes on T4: use ../colab (GPU guard first — llvmpipe trap).
 T4 benchmark of gxturbo scenes: NOT measured yet (sandbox numbers above are the baseline).
+
+## 2D binding (tested 2026-12-11)
+Many 2D shapes CAN be bound into one VMobject (multi-subpath): 24 mixed
+squares+circles rendered fine, strokes included (unlike meshes). Mechanics:
+concatenate each shape's .points; gaps between shapes create the subpath breaks.
+
+Measured (drifting squares, 48 frames, 480p sandbox):
+  N=2,000 : classic 7.1 s vs bound 5.3 s  (1.3x)
+  N=10,000: classic 29.5 s vs bound 17.2 s (1.7x)
+Verdict: 2D gains are MODEST — a 2D Square is one light mobject (unlike Cube=VGroup
+of 6), and engine-side bezier tessellation dominates either way. Bind 2D only at
+~5k+ shapes; classic 2D is fine below that. (3D is where binding is 20-30x.)
+
+### Trap GX-T8: per-point fill rows map to subpaths in a NON-OBVIOUS ORDER
+`blob.paint = blob.paint.but(fill=rows)` (one RGBA row per point) DOES give
+per-shape solid colors, but assignment order came out reversed/reordered vs
+subpath order (3 pure-color squares rendered B,G,R instead of R,G,B; a 24-square
+grid showed cross-block gradients). Engine-side ordering not yet decoded.
+WORKAROUND until then: color buckets — one bound VMobject per color family
+(e.g. 10 buckets x 1,000 shapes still collapses 10,000 -> 10 mobjects).
