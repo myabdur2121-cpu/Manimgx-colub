@@ -14,7 +14,7 @@ from .instanced import BoxWorld, flat_box_template
 
 __all__ = ["BoxWorld", "flat_box_template"]
 
-from .physics import Physics, Gravity, Wind, Vortex, Attractor, Turbulence, Flock
+from .physics import Physics, PhysicsWorld, Gravity, Wind, Vortex, Attractor, Turbulence, Flock
 from .io import load_model, describe
 from .blend import blend2glb
 from .scatter import ModelCrowd

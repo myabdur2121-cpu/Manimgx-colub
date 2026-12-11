@@ -178,3 +178,159 @@ class Physics:
             mo.points = self.w._verts()
         self.w.mobject.add_updater(drive)
         return self.w
+
+
+# ================= universal engine =================
+class PhysicsWorld:
+    """ONE physics world for EVERY kind of object in a scene.
+
+        world = PhysicsWorld(forces=[Gravity()], floor=0, walls=9)
+        world.add(duck, velocity=(2,0,7))        # ANY mobject (hero, imported...)
+        world.add(cube, spin=(0,2,3))
+        world.add_crowd(boxes)                   # BoxWorld / ModelCrowd (thousands)
+        world.attach()                           # one updater drives it all
+
+    Heroes and crowds share the same force list, the same floor/walls and ONE
+    collision broadphase (per-body radius & mass, impulse response) — so a hero
+    duck bounces off crowd cubes and other heroes alike. Bodies are spheres for
+    contact purposes (radius auto-estimated from the bounding box; override).
+    """
+    def __init__(self, forces=None, floor=0.0, bounce=0.55, friction=0.1,
+                 walls=None, collisions=True, restitution=0.4):
+        self.forces = list(forces) if forces is not None else [Gravity()]
+        self.floor, self.bounce, self.friction = floor, bounce, friction
+        self.walls, self.collisions, self.restitution = walls, collisions, restitution
+        self.heroes = []      # dicts: mob, vel, radius, mass, lift, spin
+        self.crowds = []      # dicts: crowd, radius, mass
+        self.t = 0.0
+        self._anchor = None
+
+    # ---------- registration ----------
+    def add(self, mob, velocity=(0, 0, 0), radius=None, mass=None,
+            spin=None, bounce=None):
+        if hasattr(mob, "get_all_points"):
+            pts = np.asarray(mob.get_all_points())
+        else:
+            pts = np.asarray(mob.points)
+        if len(pts) == 0:        # grouped mobjects keep points in children
+            pts = np.vstack([np.asarray(sm.points) for sm in mob.get_family()
+                             if len(getattr(sm, "points", ())) > 0])
+        lo, hi = pts.min(0), pts.max(0)
+        ext = hi - lo
+        c = (hi + lo) / 2
+        self.heroes.append(dict(
+            mob=mob, vel=np.array(velocity, float),
+            radius=float(radius) if radius is not None else float(ext.max()) * 0.5,
+            mass=float(mass) if mass is not None else float(ext.prod()) + 0.1,
+            lift=float(c[2] - lo[2]),               # center sits this high
+            spin=np.array(spin, float) if spin is not None else None,
+            bounce=self.bounce if bounce is None else bounce))
+        if self._anchor is None:
+            self._anchor = mob
+        return self
+
+    def add_crowd(self, crowd, radius=None, mass=None):
+        if radius is None:
+            sizes = getattr(crowd, "sizes", None)
+            radius = float(np.mean(sizes)) * 0.5 if sizes is not None else 0.2
+        self.crowds.append(dict(crowd=crowd, radius=radius,
+                                mass=mass if mass is not None else radius ** 3 * 8))
+        if self._anchor is None:
+            self._anchor = crowd.mobject
+        return self
+
+    # ---------- one global step ----------
+    def _gather(self):
+        P = [np.array([h["mob"].get_center() for h in self.heroes])] if self.heroes \
+            else [np.zeros((0, 3))]
+        V = [np.array([h["vel"] for h in self.heroes])] if self.heroes \
+            else [np.zeros((0, 3))]
+        R = [np.array([h["radius"] for h in self.heroes])]
+        M = [np.array([h["mass"] for h in self.heroes])]
+        L = [np.array([h["lift"] for h in self.heroes])]
+        for c in self.crowds:
+            k = len(c["crowd"].pos)
+            P.append(c["crowd"].pos); V.append(c["crowd"].vel)
+            R.append(np.full(k, c["radius"])); M.append(np.full(k, c["mass"]))
+            L.append(np.zeros(k))           # crowd pos is base-on-ground already
+        return (np.vstack(P), np.vstack(V), np.concatenate(R),
+                np.concatenate(M), np.concatenate(L))
+
+    def step(self, dt):
+        P, V, R, M, L = self._gather()
+        if not len(P):
+            return
+        acc = np.zeros_like(P)
+        flock = None
+        for f in self.forces:
+            acc = acc + f(P, V, self.t)
+            if isinstance(f, Flock):
+                flock = f
+        V = V + acc * dt
+        if flock is not None:
+            V = flock.clamp(V)
+        P = P + V * dt
+
+        if self.collisions and cKDTree is not None and len(P) > 1:
+            pairs = cKDTree(P).query_pairs(2 * R.max(), output_type="ndarray")
+            if len(pairs):
+                i, j = pairs[:, 0], pairs[:, 1]
+                d = P[j] - P[i]
+                dist = np.linalg.norm(d, axis=1) + 1e-9
+                tgt = R[i] + R[j]
+                hit = dist < tgt
+                i, j, d, dist, tgt = i[hit], j[hit], d[hit], dist[hit], tgt[hit]
+                if len(i):
+                    nrm = d / dist[:, None]
+                    wi = M[j] / (M[i] + M[j]); wj = M[i] / (M[i] + M[j])
+                    push = (tgt - dist)[:, None] * nrm
+                    np.add.at(P, i, -push * wi[:, None])
+                    np.add.at(P, j, +push * wj[:, None])
+                    vn = ((V[j] - V[i]) * nrm).sum(1)
+                    ap = vn < 0
+                    imp = (-(1 + self.restitution) * vn[ap])[:, None] * nrm[ap]
+                    np.add.at(V, i[ap], -imp * wi[ap][:, None])
+                    np.add.at(V, j[ap], +imp * wj[ap][:, None])
+
+        ground = self.floor + L                      # per-body contact height
+        below = P[:, 2] < ground
+        if below.any():
+            P[below, 2] = ground[below]
+            V[below, 2] = -V[below, 2] * self.bounce
+            V[below, :2] *= max(0.0, 1.0 - self.friction)
+            tiny = below & (np.abs(V[:, 2]) < 0.15)
+            V[tiny, 2] = 0.0
+        if self.walls is not None:
+            e = float(self.walls)
+            for ax in (0, 1):
+                out = np.abs(P[:, ax]) > e
+                if out.any():
+                    P[out, ax] = np.sign(P[out, ax]) * e
+                    V[out, ax] *= -self.bounce
+
+        # ---------- scatter back ----------
+        nh = len(self.heroes)
+        for idx, h in enumerate(self.heroes):
+            delta = P[idx] - h["mob"].get_center()
+            if np.abs(delta).max() > 1e-9:
+                h["mob"].shift(delta)
+            h["vel"][:] = V[idx]
+            if h["spin"] is not None:
+                w = np.linalg.norm(h["spin"])
+                if w > 1e-9:
+                    h["mob"].rotate(w * dt, axis=h["spin"] / w)
+        ofs = nh
+        for c in self.crowds:
+            k = len(c["crowd"].pos)
+            c["crowd"].pos[:] = P[ofs:ofs + k]
+            c["crowd"].vel[:] = V[ofs:ofs + k]
+            c["crowd"].mobject.points = c["crowd"]._verts()
+            ofs += k
+        self.t += dt
+
+    def attach(self):
+        def drive(mo, dt):
+            if dt > 0:
+                self.step(dt)
+        self._anchor.add_updater(drive)
+        return self

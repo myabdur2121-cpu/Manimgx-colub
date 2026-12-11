@@ -168,3 +168,28 @@ died at 2 GB. Render one scene per process (separate python invocations).
 
 v3 backlog (living-tool: build when a video needs it): box-accurate contacts /
 stacking, ropes & cloth (spring networks), SPH fluid puddles, breakable joints.
+
+## PhysicsWorld — the UNIVERSAL physics API (2026-12-11; user-driven redesign)
+User requirement: physics must apply to EVERY object, not just bound crowds.
+`PhysicsWorld` is now the front door (class Physics stays as the crowd-only
+fast path internally):
+
+    world = PhysicsWorld(forces=[Gravity()], floor=0, walls=9)
+    world.add(any_mobject, velocity=, radius=, mass=, spin=, bounce=)
+    world.add_crowd(boxworld_or_modelcrowd)
+    world.attach()            # ONE updater simulates everything
+
+- add() takes ANY mobject: classic Cube/Sphere, imported duck, whatever —
+  radius/mass auto-estimated from its bounding box (override when needed);
+  motion via .shift(), spin via .rotate() (classic path is fine for heroes).
+- Heroes and crowds share forces, floor/walls, and ONE collision broadphase
+  with per-body radius + mass-weighted impulses: the duck shoves cubes aside
+  (visible clearing ring), heavy pushes light.
+- Proof: duck + spinning Cube + Sphere + 800-cube rain, all interacting,
+  4.5 s clip in 32 s sandbox.
+- Contact model is SPHERES (per body). Good for debris/characters; long thin
+  bodies get a fat proxy — override radius= downward if it matters.
+
+### Trap GX-T13: grouped mobjects (Cube=VGroup) have EMPTY own .points
+Bounding boxes must come from the family: vstack(sm.points for sm in
+mob.get_family()) when mob.points is zero-size (PhysicsWorld.add does this).
