@@ -193,3 +193,15 @@ fast path internally):
 ### Trap GX-T13: grouped mobjects (Cube=VGroup) have EMPTY own .points
 Bounding boxes must come from the family: vstack(sm.points for sm in
 mob.get_family()) when mob.points is zero-size (PhysicsWorld.add does this).
+
+## Lighting pillar explored (2026-12-11) — gxturbo/light.py
+GX ships MORE lights than we'd used: PointLight (colored bulb, radius falloff),
+SpotLight (cone + softness + shadows), EnvironmentLight (HDR panorama or
+built-in studio; METALS MIRROR IT — Material(metallic=1, roughness<=0.08) is a
+mirror ball). Measured (480p, 2-2.5 s clips, sandbox lavapipe): studio metals
+25 s; night city w/ 3 PointLights + shadowed SpotLight 57 s; glass scene 22 s.
+Recipes added: beam() visible god-ray cone (keep it UNLIT — no Material!);
+make_glass() translucent+reflective look; make_metal() mirror/brushed.
+Tips: set_stroke(width=0) on Spheres (wireframe otherwise); ONE EnvironmentLight
+per scene; HONEST LIMIT: no refraction/transmission — glass look, not glass optics.
+Night-neon frame is the best showcase visual so far (demo_light_night_neon.mp4).
