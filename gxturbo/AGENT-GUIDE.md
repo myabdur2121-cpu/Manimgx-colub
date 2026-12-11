@@ -232,3 +232,20 @@ silhouette -> edges read denser, the key real-glass cue), bright LIP ring at the
 top edge (fresnel-ish sparkle), liquid + bright surface disc inside. For globes:
 two concentric Spheres (r, r-0.06) same trick. User verdict on v1 glass: "actual
 glass is not like that, but this type is also good" — v2 closes part of the gap.
+
+## THE TWO-LANE RULE (user-driven, 2026-12-11): GX lane vs Blender lane
+User demanded REAL material physics (refraction, IOR, "like Blender") for the
+glass-table scene. That is ray-tracing: a rasterizer (GX) cannot do it, ever.
+So the toolchain has two lanes, and scenes should be routed:
+  GX lane      — huge animated worlds, crowds, physics motion, 10-60x cheaper.
+  Blender lane — material physics: glass IOR 1.45/water 1.33 via Principled
+                 Transmission, Cycles; sandbox CPU for probe stills (~35-70 s/frame
+                 at 640x360/64smp), Colab T4 for animation (blender-colab-kit).
+Same 20 s camera journey was rebuilt in bpy: /home/user/gx-upgrade/scene_table_blender.py
+(+ saved .blend). Water-in-glass trick: water cylinder slightly OVERLAPS the
+inner glass wall. Probes photo-real on first materials pass.
+
+### Trap GX-T16: keyframed orbits cut the CHORD
+Camera location keyframes at two orbit points interpolate along the straight
+line BETWEEN them — mid-orbit the camera dives inside the subject. Insert a
+keyframe every ~35-50 degrees of arc (both bpy and GX move_camera journeys).
