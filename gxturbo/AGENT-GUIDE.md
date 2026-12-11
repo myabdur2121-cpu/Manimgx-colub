@@ -423,3 +423,20 @@ F0=0.38 default keeps the house vivid style (reflection never dies);
 0.02 is real water. Composes with the storm dial (storm sets gloss, Fresnel
 multiplies it). Proof: video_fresnel_water.mp4 — camera descends bird's-eye
 -> grazing in one take; reflections wake up with the angle (7 s, 258 s sandbox).
+
+### Sprint-1 "water truth" — clarity= / underwater= / sky_dome / pond_banks
+    waterize(pool, scene, clarity=0.8, underwater=[bed, *pebbles, *fish, veil])
+    sky_dome(scene, zenith="#122034", horizon="#c96f45")   # THIN (debt: Ward E)
+    pond_banks(scene, x0, x1, y0, y1, top=0.25)            # THIN (debt: Ward G)
+    rig.float_on(duck, ripple=0.5)                         # contact rings (THIN)
+clarity: surface alpha = 1-clarity*(1-F) → R+T=1 split by ALPHA ONLY; texture
+stays full-bright (multiplying F into exposure too = double-dim, measured muddy).
+underwater=[]: engine hides the display-family from its texture camera, so
+submerged objects added to the water's family can't block the mirrored view —
+GX's answer to mirror-plane clipping. REQUIRED whenever geometry sits below
+the water plane, else reflections go dark (bed blocks the mirrored eye).
+set_opacity in _tick uses family=False (else underwater children fade too).
+Vertex-colored meshes: MeshMobject(vertex_colors=) — Sphere's pipeline rejects
+per-vertex fill ("Can't stretch array"). Dome: radius 30 (texture-cam far),
+below-horizon dip 0.6 rad, gradient sin(a)^1.7 keeps dusk warmth low.
+T4 @1080p30, 7 s: after 32.5 s / before 10.0 s (~15x vs sandbox est).

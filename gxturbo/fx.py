@@ -247,7 +247,8 @@ class _WaterRig:
     + planar reflection whose UVs wobble with the wave normals."""
 
     def __init__(self, mob, scene, z0, amp, wavelength, speed, direction, wobble,
-                 seed=None, n_waves=None, choppy=0.0, gloss=1.0, fresnel=0.38):
+                 seed=None, n_waves=None, choppy=0.0, gloss=1.0, fresnel=0.38,
+                 clarity=0.55):
         self.mob, self.scene, self.z0 = mob, scene, float(z0)
         self.amp, self.wobble, self.t = float(amp), float(wobble), 0.0
         self.choppy = float(choppy)
@@ -255,6 +256,11 @@ class _WaterRig:
         # Fresnel floor: None/0 = constant gloss; 0.38 artistic (reflection
         # never dies, house style); 0.02 = pure-physics water (Schlick F0).
         self.f0 = None if not fresnel else float(fresnel)
+        # clarity: 0 = opaque surface (old look); 1 = full R+T=1 physics.
+        # Per frame: opacity = 1 - clarity*(1-F)  (steep look -> see bottom,
+        # grazing look -> solid mirror). Needs fresnel on to vary with angle.
+        self.clarity = float(clarity)
+        self.emitters = []   # contact ripples: (get_xy, rel_amp, k, w, decay)
         self.base = np.asarray(mob.points, float).copy()
         d = np.asarray(direction, float)[:2]
         d = d / max(np.linalg.norm(d), 1e-9)
@@ -295,6 +301,16 @@ class _WaterRig:
             z += a * np.sin(ph)
             c = a * k * np.cos(ph)
             dzx += c * dxy[0]; dzy += c * dxy[1]
+        for get_xy, rel, kc, wc, decay in self.emitters:
+            ex, ey = get_xy()
+            dx = x - ex; dy = y - ey
+            r = np.sqrt(dx * dx + dy * dy) + 1e-9
+            env = np.exp(-r / decay)
+            ph = kc * r - wc * self.t
+            ac = min(self.amp * rel, 0.035)
+            z += ac * env * np.sin(ph)
+            dzr = ac * env * (kc * np.cos(ph) - np.sin(ph) / decay)
+            dzx += dzr * dx / r; dzy += dzr * dy / r
         return z, dzx, dzy
 
     def height(self, x, y):
@@ -324,7 +340,18 @@ class _WaterRig:
         self.cam2.zoom_tracker.set_value(zoom)
         self.cam2.focal_distance_tracker.set_value(fd)
         self.cam2.frame.move_to(Cm)
-        _sync_post(self.cam2, cam, self.gloss * self._fresnel_f(view))
+        F = self._fresnel_f(view)
+        if self.clarity:
+            # R+T split by ALPHA alone: out = a*refl + (1-a)*bottom, a = 1-clarity*(1-F).
+            # Texture stays full-bright (gloss only) — multiplying F in too would
+            # double-dim the reflection (measured: grazing sky went muddy).
+            _sync_post(self.cam2, cam, self.gloss)
+            try:
+                self.mob.set_opacity(1.0 - self.clarity * (1.0 - F), family=False)
+            except Exception:
+                pass
+        else:
+            _sync_post(self.cam2, cam, self.gloss * F)
         uv = _screen_uv(pts, self.cam2, tex=True)
         # wave normal n = (-dzx, -dzy, 1)/|..| → lateral part wobbles the UVs
         n = np.column_stack([-dzx, -dzy, np.ones(len(pts))])
@@ -368,8 +395,14 @@ class _WaterRig:
         self.mob.add_updater(upd)
         return self
 
-    def float_on(self, mob, bob=1.0, drift=None):
-        """Make ANY mobject ride the waves at its own (x, y)."""
+    def float_on(self, mob, bob=1.0, drift=None, ripple=0.35):
+        """Make ANY mobject ride the waves at its own (x, y).
+        ripple>0 adds damped circular contact waves around the floater
+        (THIN version — real wake physics is Ward-D debt)."""
+        if ripple:
+            self.emitters.append((lambda mb=mob: (mb.get_center()[0],
+                                                  mb.get_center()[1]),
+                                  float(ripple), 7.0, 4.5, 2.2))
         base_z = None
         def upd2(mo, dt=0.0):
             nonlocal base_z
@@ -383,6 +416,70 @@ class _WaterRig:
             return mo
         mob.add_updater(upd2)
         return mob
+
+
+def sky_dome(scene, zenith="#122034", horizon="#c96f45", radius=30,
+             nu=40, nv=14, below=0.6):
+    """THIN sky (debt: Ward-E Rayleigh day-night dial). Gradient dome built as
+    a MeshMobject with per-vertex colors; dips `below` radians under the
+    horizon so no gap shows. Water/mirrors reflect it like any scene object."""
+    import numpy as _np
+    alts = _np.linspace(-below, _np.pi / 2, nv)
+    azis = _np.linspace(0, 2 * _np.pi, nu, endpoint=False)
+    V, C = [], []
+    ch = _np.array(m.color_to_rgb(horizon), float)
+    cz = _np.array(m.color_to_rgb(zenith), float)
+    for a in alts:
+        t = max(0.0, _np.sin(a)) ** 1.7          # 0 দিগন্ত -> 1 মাথা (উষ্ণতা উঁচুতে টিকে)
+        col = (1 - t) * ch + t * cz
+        for b in azis:
+            V.append([radius * _np.cos(a) * _np.cos(b),
+                      radius * _np.cos(a) * _np.sin(b),
+                      radius * _np.sin(a)])
+            C.append([col[0], col[1], col[2], 1.0])
+    T = []
+    for r in range(nv - 1):
+        for c in range(nu):
+            c2 = (c + 1) % nu
+            i0, i1 = r * nu + c, r * nu + c2
+            j0, j1 = (r + 1) * nu + c, (r + 1) * nu + c2
+            T += [[i0, j0, i1], [i1, j0, j1]]     # ভেতর-মুখী winding
+    dome = m.MeshMobject(_np.array(V, float), _np.array(T, int),
+                         vertex_colors=_np.array(C, float),
+                         fill_opacity=1.0, stroke_width=0.0)
+    scene.add(dome)
+    return dome
+
+
+def pond_banks(scene, x0, x1, y0, y1, top=0.25, extent=26,
+               soil="#4a3b28", ground="#2c3b24"):
+    """THIN pond banks (debt: Ward-G real terrain). Four ground slabs around
+    the water rect; inner edges overlap the water rim (hides the choppy-trap
+    jagged edge). Water plane itself should span x0..x1, y0..y1."""
+    slabs = []
+    rects = [(-extent, x0 + 0.4, -extent, extent),      # west
+             (x1 - 0.4, extent, -extent, extent),       # east
+             (x0, x1, y1 - 0.4, extent),                # north
+             (x0, x1, -extent, y0 + 0.4)]               # south
+    for (a, b, c, d) in rects:
+        g = m.Cube(side_length=1).set_fill(ground, opacity=1)
+        g.set_material(m.Material(roughness=0.95))
+        g.set_stroke(width=0)
+        g.stretch(max(b - a, 0.01), 0); g.stretch(max(d - c, 0.01), 1)
+        g.stretch(top + 0.55, 2)
+        g.move_to([(a + b) / 2, (c + d) / 2, (top - 0.55) / 2])
+        scene.add(g); slabs.append(g)
+    # soil lip right at the waterline (slightly lower, darker)
+    for (a, b, c, d) in [(x0 - 0.0, x0 + 0.55, y0, y1), (x1 - 0.55, x1, y0, y1),
+                         (x0, x1, y1 - 0.55, y1), (x0, x1, y0, y0 + 0.55)]:
+        g = m.Cube(side_length=1).set_fill(soil, opacity=1)
+        g.set_material(m.Material(roughness=1.0))
+        g.set_stroke(width=0)
+        g.stretch(max(b - a, 0.01), 0); g.stretch(max(d - c, 0.01), 1)
+        g.stretch(top * 0.6 + 0.3, 2)
+        g.move_to([(a + b) / 2, (c + d) / 2, (top * 0.6 - 0.3) / 2 + 0.02])
+        scene.add(g); slabs.append(g)
+    return slabs
 
 
 def _storm_params(k):
@@ -400,7 +497,7 @@ def _storm_params(k):
 def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
              direction=(1.0, 0.35), wobble=0.045,
              seed=None, waves=None, choppy=0.0, gloss=None, storm=None,
-             fresnel=0.38):
+             fresnel=0.38, clarity=0.55, underwater=None):
     """ANY dense horizontal plane mesh becomes living water: geometric waves
     (3 directional sines) + planar reflection that wobbles with the wave
     normals. Use plane_grid(...) for the mesh (GX-T18). Returns the mob;
@@ -417,10 +514,16 @@ def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
         gloss = 0.75 if choppy > 0.4 else 0.85  # broken water scatters more
     rig = _WaterRig(mob, scene, z0, amp, wavelength, speed, direction, wobble,
                     seed=seed, n_waves=waves, choppy=choppy, gloss=gloss,
-                    fresnel=fresnel)
+                    fresnel=fresnel, clarity=clarity)
     if hasattr(mob, "set_stroke"):
         mob.set_stroke(width=0)
     mob.paint = mob.paint.but(texture=rig.cam2)
+    if underwater:
+        # submerged objects join the water's family: the reflection camera
+        # hides the display family (engine rule), so they can't block the
+        # mirrored view — yet the main camera still draws them normally.
+        for uw in underwater:
+            mob.add(uw)
     if storm is not None:
         rig.storm = storm
     mob._fx_rig = rig
