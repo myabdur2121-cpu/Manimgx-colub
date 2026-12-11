@@ -479,3 +479,16 @@ written frame pays 2.5 updater ticks. Static/slow scenes: set simulation_rate=fp
 480p solo render fell 14.2→6.8 s. Physics-heavy scenes: keep higher (bigger dt = less
 accuracy). 1080p stays ~24 s: per-written-frame readback+x264 (~80 ms) dominates — the
 next Ward-A hunt is NVENC/readback diet, ticks won't help there.
+
+## Sprint-3 — ParticleWorld (Ward E mother-machine, 2026-10-05)
+**API:** `pw=ParticleWorld(scene, n_max, emit_rate, nozzle, life, buoy, cool, drag, swirl,
+grow, size0, color, alpha0)`; `pw.add_field(name, fn(pos,vel,t)->acc, awake)` (+wake/sleep);
+per tick `pw.step(dt)`; per frame `pw.draw(right, up)` with axes from fx._cam_state;
+`pw.stats` -> alive/cap/ms. ONE MeshMobject of billboard quads; dead slots collapse (alpha 0,
+size 0) so topology never changes.
+**Measured (T4):** physics 2.7-3.3 ms/tick @1500 alive (numpy, 48 Hz sim); 8-s 480p24 video
+renders in 23.1 s. CurlNoise: analytic curl of sine-sum psi -> numerical div ~1e-11.
+**Traps:** (1) `paint.but(fill=X)` freezes X read-only — ALWAYS pass `.copy()`;
+(2) vertex RGBA lives in `mob.paint`; update via `mob.paint = mob.paint.but(fill=...)`;
+(3) first ~10 ticks ~150 ms (shader warmup for alpha-blended mesh) — ignore in medians;
+(4) updaters tick at simulation_rate (48), not frame_rate (24): budget step cost per TICK.
