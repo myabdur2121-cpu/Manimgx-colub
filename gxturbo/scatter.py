@@ -54,25 +54,28 @@ class ModelCrowd:
         positions = np.asarray(positions, float)
         scales = np.full(n, 1.0) if scales is None else np.asarray(scales, float)
         yaws = np.zeros(n) if yaws is None else np.asarray(yaws, float)
-        V, T, C = [], [], []
+        S, T, C = [], [], []
         for i in range(n):
             ca, sa = np.cos(yaws[i]), np.sin(yaws[i])
             R = np.array([[ca, -sa, 0], [sa, ca, 0], [0, 0, 1.0]])
-            V.append(tv @ R.T * scales[i] + positions[i])
+            S.append(tv @ R.T * scales[i])
             T.append(tt + i * len(tv))
             C.append(tc * tints[i] if tints is not None else tc)
         self.n, self._tpl_len = n, len(tv)
-        self._base = np.vstack(V)
+        self._stamp = np.stack(S)                       # (N,k,3) at origin
+        self.pos = positions.copy()
         self.vel = np.zeros((n, 3))
-        self.mobject = m.MeshMobject(self._base, np.vstack(T), vertex_colors=np.vstack(C))
+        self.mobject = m.MeshMobject(self._verts(), np.vstack(T), vertex_colors=np.vstack(C))
         self.mobject.set_material(m.Material())
 
+    def _verts(self):
+        return (self._stamp + self.pos[:, None]).reshape(-1, 3)
+
     def start(self, wrap=None):
-        mob, k = self.mobject, self._tpl_len
         def tick(mb, dt):
-            self._base += np.repeat(self.vel, k, axis=0) * dt
+            self.pos += self.vel * dt
             if wrap is not None:
-                self._base[:, :2] = (self._base[:, :2] + wrap) % (2 * wrap) - wrap
-            mb.set_mesh(self._base, None)
-        mob.add_updater(tick)
-        return mob
+                self.pos[:, :2] = (self.pos[:, :2] + wrap) % (2 * wrap) - wrap
+            mb.points = self._verts()
+        self.mobject.add_updater(tick)
+        return self

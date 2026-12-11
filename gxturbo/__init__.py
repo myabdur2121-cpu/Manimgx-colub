@@ -13,3 +13,8 @@ Default = fast bound path. Escape hatches for per-object animation: see README.
 from .instanced import BoxWorld, flat_box_template
 
 __all__ = ["BoxWorld", "flat_box_template"]
+
+from .physics import Physics
+from .io import load_model, describe
+from .blend import blend2glb
+from .scatter import ModelCrowd

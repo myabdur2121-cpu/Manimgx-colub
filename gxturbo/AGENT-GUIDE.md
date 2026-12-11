@@ -130,3 +130,15 @@ Hero tree = full 152k tris, classic/standalone. Crowd = Blender Decimate
 (ratio 0.15-0.2, headless script) -> 26k tris -> ModelCrowd. 50 complex oaks:
 763k verts, build 0.7 s, 48 lit frames in 178 s sandbox (shadow-heavy lavapipe;
 T4 cuts shadows ~2.3x). Sandbox RAM budget: keep bound crowds under ~1M verts.
+
+## Physics pillar v1 (gxturbo/physics.py, added 2026-12-11)
+Physics on bound crowds is just per-frame (N,3) table math — no per-object Python.
+`Physics(world, gravity=9.8, bounce=0.55, friction=0.1, drag=0, walls=9.5).attach()`
+works on anything with .pos/.vel/._verts()/.mobject (BoxWorld AND ModelCrowd —
+scatter.py now shares the same pos/vel structure). Features: gravity, floor
+restitution + settle (kills micro-jitter below |vz|<0.15), ground friction, air
+drag, wall reflection. Proof: 1,500-cube rain + 500-cube fountain, both with sun
+shadows, 3.5 s clip in 24 s sandbox.
+HONEST LIMIT (v1): no cube-vs-cube collision — bodies pass through each other
+(fine for rain/confetti/fountains/debris; piles/stacks need a broadphase grid =
+v2, build it when a real video demands it, per the living-tool rule).
