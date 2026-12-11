@@ -474,3 +474,8 @@ per-tri cost (T↑), the same fit pushes B\* up — refit per world class, not p
 readback+encode), shrinking the *relative* python win — 480p 9.6 ms vs 1080p 44 ms for the
 same instanced scene. Trap: colab kernel namespace does NOT persist between `colab exec`
 calls — print everything you need, or re-derive from file mtimes/timestamps.
+**Tick economy (sprint-2b):** `m.config.simulation_rate` defaults to 60 — at fps=24 every
+written frame pays 2.5 updater ticks. Static/slow scenes: set simulation_rate=fps → 9-s
+480p solo render fell 14.2→6.8 s. Physics-heavy scenes: keep higher (bigger dt = less
+accuracy). 1080p stays ~24 s: per-written-frame readback+x264 (~80 ms) dominates — the
+next Ward-A hunt is NVENC/readback diet, ticks won't help there.
