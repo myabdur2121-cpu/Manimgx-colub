@@ -23,7 +23,8 @@ def _template(path, up="y"):
     for p in _as_parts(trimesh.load(path)):
         if not isinstance(p, trimesh.Trimesh):
             continue
-        v = p.vertices
+        p.merge_vertices(merge_tex=True, merge_norm=True)  # glTF splits verts per
+        v = p.vertices                                     # flat normal: 3x bloat
         if up == "y":
             v = v[:, [0, 2, 1]] * [1, -1, 1]
         vis = p.visual

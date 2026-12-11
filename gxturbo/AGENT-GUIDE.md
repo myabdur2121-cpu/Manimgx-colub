@@ -111,3 +111,22 @@ like BoxWorld. Colors: baseColorFactor/vertex colors survive; real textures do N
 blend2glb -> 2,000-tree forest (176k verts), scale/yaw/tint jitter, sun shadows,
 48 frames in 25 s sandbox, family=1. Full pipeline uses every gxturbo door:
 blend.py -> io.py -> scatter.py -> one lit scene.
+
+## Complexity: proven, with two new traps (2026-12-11)
+Shape complexity passes through the pipe untouched: DamagedHelmet.glb (15,452 tris,
+photo texture) rendered in 7.8 s; a procedural Blender oak (1,018 objects, 152,236
+tris, recursive branching) rendered in 24.5 s — same load_model call as a cube.
+What does NOT pass (yet): PBR extras — normal/roughness/metallic maps. Only
+baseColor (texture or factor) is wired. Shape = full fidelity; material = basic.
+
+### Trap GX-T10: glTF triples vertices (flat-shading splits) -> crowd OOM
+glTF export splits shared vertices per flat normal: the oak's 26k-tri LOD carried
+78,628 verts (3x). ModelCrowd x50 = 3.9M verts = 873 MB mobject = OOM in the 2 GB
+sandbox. FIX (now in scatter.py): p.merge_vertices(merge_tex=True, merge_norm=True)
+on template parts -> 78k -> ~15k verts, same silhouette (GX re-smooths normals).
+
+### LOD workflow for complex-model crowds (the game-studio move)
+Hero tree = full 152k tris, classic/standalone. Crowd = Blender Decimate
+(ratio 0.15-0.2, headless script) -> 26k tris -> ModelCrowd. 50 complex oaks:
+763k verts, build 0.7 s, 48 lit frames in 178 s sandbox (shadow-heavy lavapipe;
+T4 cuts shadows ~2.3x). Sandbox RAM budget: keep bound crowds under ~1M verts.
