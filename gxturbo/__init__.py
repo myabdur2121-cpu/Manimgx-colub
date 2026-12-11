@@ -19,3 +19,4 @@ from .io import load_model, describe
 from .blend import blend2glb
 from .scatter import ModelCrowd
 from .light import beam, make_glass, make_metal
+from .props import glass_vessel

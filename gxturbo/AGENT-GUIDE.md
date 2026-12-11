@@ -219,3 +219,16 @@ move_camera(phi,theta,zoom,frame_center,run_time) chain works exactly like CE.
 Recipe lives in the scene file: beaker=tube mesh, water=inner tube+surface disc
 (water opacity .5 reads better than glass .16), globe=make_glass(Sphere).
 20 s 480p24 with EnvironmentLight+Sun+Point ~= 210 s sandbox.
+
+### Trap GX-T15: z-fighting — coplanar faces SHIMMER (user-reported, confirmed)
+Two faces at the exact same plane (water bottom disc at z=0 on beaker bottom at
+z=0) make the rasterizer flip winners per frame -> crawling pixels. RULE: no two
+faces ever share a plane; stagger by 4-16 mm scene units (vessel: glass bottom
++4mm over table, inner wall +14, liquid +16). gxturbo/props.py encodes it.
+
+### Better glass (same engine, no refraction — that limit stands)
+glass_vessel() in props.py: DOUBLE WALL (outer+inner shells stack alpha at the
+silhouette -> edges read denser, the key real-glass cue), bright LIP ring at the
+top edge (fresnel-ish sparkle), liquid + bright surface disc inside. For globes:
+two concentric Spheres (r, r-0.06) same trick. User verdict on v1 glass: "actual
+glass is not like that, but this type is also good" — v2 closes part of the gap.
