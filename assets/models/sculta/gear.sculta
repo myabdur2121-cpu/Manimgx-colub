@@ -1,0 +1,2 @@
+wheel = gear(24, m=0.09, h=0.35, bore=0.5)
+  | mat("steel", color=(0.75,0.78,0.85), metallic=0.95, roughness=0.2)
