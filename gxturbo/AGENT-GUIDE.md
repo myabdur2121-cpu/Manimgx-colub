@@ -333,3 +333,28 @@ error up to 0.22 uv; 44x30 grid error 0.003.)
 Black scene + unlit colored marker spheres at known world points; render one
 frame; blob-detect pixel centroids; compare with the formula's prediction.
 Never ship a projection formula that hasn't passed this test.
+
+## T4 numbers for the GX-Eevee lane (measured 2026-12-11, Tesla T4/Vulkan)
+854x480@24: mirror floor 12.1 s (incl first-run warmup) / glass x2 + mirror
+8.2 s (sandbox CPU: 71 / 158 s → ~6x / ~19x). 1920x1080 glass+mirror: 11.1 s
+for a 3.2 s clip. Setup: colab kit flow (wheel + icd/egl manifests), adapter
+MUST say DiscreteGpu/Vulkan.
+### Colab CLI trap — client timeout ≠ job stopped
+`colab exec` default gives up after 30 s of silence but the VM KEEPS RUNNING.
+Re-sending the same exec starts a TWIN job: two renders fight for one GPU and
+everything wedges (15+ min BUSY). Rule: always pass --timeout <long> up front;
+if the client times out, PING with a tiny exec / `colab status` — never resend
+the job; restart-kernel to clear a wedge.
+
+## SCULTA pipeline (modeling tooth for the machine)
+sculta (github wrong-nebula/sculta) = 1.2 MB Rust CSG/B-rep modeler, agent-
+first. Zero-install: `npx -y sculta-3d eval --strict --out part.glb <<'EOF'`.
+Get language: `sculta spec` (~485 tok) + `spec remesh|deform|curves|uv|scene`.
+Proven chain: sculta .glb → gxturbo.load_model → glassify/make_metal/Physics.
+gear(24, m=0.09, h=0.35, bore=0.5) → perfect involute gear.
+Traps: (1) list concat `+` not supported in comprehension contexts ("expected
+number") — build profiles differently; (2) cyl walls have NO vertical
+subdivision → huge tall tris → glassify SSR goes blocky (GX-T18 relative);
+fix with `| remesh(0.07) | smooth(40)` (Surface-Nets; leaves slight vertical
+rib normals — acceptable 'fluted glass' look, or revolve a dense profile).
+GPL-3.0: use as external tool only, never vendor its code into the kit.
