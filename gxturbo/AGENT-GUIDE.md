@@ -64,3 +64,13 @@ Rule of thumb: unlit bound scenes are already near engine-floor in the sandbox;
 go to T4 when you turn on shadows/AO, scale past sandbox RAM, or render long/1080p.
 GPU env recipe for headless CLI = colab/diagnostics.py manifests
 (VK_DRIVER_FILES + __EGL_VENDOR_LIBRARY_FILENAMES + LD_LIBRARY_PATH=/usr/lib64-nvidia).
+
+## Model import (gxturbo/io.py, added 2026-12-11)
+`load_model(path, size=3)` -> list of lit MeshMobjects. Reads whatever trimesh reads
+(.glb/.gltf/.obj/.stl/.ply). Blender users: File->Export->glTF (.blend itself is
+unreadable — Blender's private format; headless convert via blender-colab-kit if needed).
+Auto direction-sense: y-up -> z-up swap, ground-snap (lowest point to z=0), xy-center,
+optional size normalize. Real textures pass through (MeshMobject takes uvs= + texture=
+as a (h,w,4) uint8 array; flip V: uv_row = 1 - v). `describe(path)` prints parts/extents
+before loading. Proof: Khronos Duck.glb — textured, shadowed, grounded on first try
+(4.6 s render, sandbox 480p).
