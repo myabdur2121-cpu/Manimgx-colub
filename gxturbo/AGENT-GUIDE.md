@@ -411,3 +411,15 @@ phase-continuous (wave set & speeds fixed at init), so live ramps never pop.
 Mapping: amp .012->.152, choppy 0 (below .2) ->.85, gloss .90->.70.
 Proof: video_storm_dial.mp4 — mirror -> storm -> calm in ONE take (7 s clip,
 263 s sandbox 480p).
+
+### fresnel= — view-angle reflection physics (Schlick), ON by default
+    waterize(pool, scene)                # fresnel=0.38 (artistic floor)
+    waterize(pool, scene, fresnel=0.02)  # pure-physics water
+    waterize(pool, scene, fresnel=None)  # old constant-gloss behaviour
+F = F0 + (1-F0)(1-cos0)^5, cos0 = camera view vs water normal, recomputed
+every frame in _tick and multiplied into gloss via _sync_post. Straight-down
+look -> F0 (water goes dark/transparent-ish), grazing look -> full mirror.
+F0=0.38 default keeps the house vivid style (reflection never dies);
+0.02 is real water. Composes with the storm dial (storm sets gloss, Fresnel
+multiplies it). Proof: video_fresnel_water.mp4 — camera descends bird's-eye
+-> grazing in one take; reflections wake up with the angle (7 s, 258 s sandbox).

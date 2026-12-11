@@ -247,11 +247,14 @@ class _WaterRig:
     + planar reflection whose UVs wobble with the wave normals."""
 
     def __init__(self, mob, scene, z0, amp, wavelength, speed, direction, wobble,
-                 seed=None, n_waves=None, choppy=0.0, gloss=1.0):
+                 seed=None, n_waves=None, choppy=0.0, gloss=1.0, fresnel=0.38):
         self.mob, self.scene, self.z0 = mob, scene, float(z0)
         self.amp, self.wobble, self.t = float(amp), float(wobble), 0.0
         self.choppy = float(choppy)
         self.gloss = float(gloss)
+        # Fresnel floor: None/0 = constant gloss; 0.38 artistic (reflection
+        # never dies, house style); 0.02 = pure-physics water (Schlick F0).
+        self.f0 = None if not fresnel else float(fresnel)
         self.base = np.asarray(mob.points, float).copy()
         d = np.asarray(direction, float)[:2]
         d = d / max(np.linalg.norm(d), 1e-9)
@@ -321,7 +324,7 @@ class _WaterRig:
         self.cam2.zoom_tracker.set_value(zoom)
         self.cam2.focal_distance_tracker.set_value(fd)
         self.cam2.frame.move_to(Cm)
-        _sync_post(self.cam2, cam, self.gloss)
+        _sync_post(self.cam2, cam, self.gloss * self._fresnel_f(view))
         uv = _screen_uv(pts, self.cam2, tex=True)
         # wave normal n = (-dzx, -dzy, 1)/|..| → lateral part wobbles the UVs
         n = np.column_stack([-dzx, -dzy, np.ones(len(pts))])
@@ -329,6 +332,15 @@ class _WaterRig:
         uv[:, 0] += self.wobble * (n @ right)
         uv[:, 1] -= self.wobble * (n @ up)
         self.mob.uvs = uv
+
+    def _fresnel_f(self, view):
+        """Schlick: F = F0 + (1-F0)(1-cos0)^5, cos0 = view vs water normal (z).
+        Looking straight down -> F0 (weak mirror); grazing look -> 1.0.
+        Real water F0=0.02; default 0.38 keeps the house full-bright look."""
+        if self.f0 is None:
+            return 1.0
+        c = min(1.0, abs(float(view[2])))
+        return min(1.0, self.f0 + (1.0 - self.f0) * (1.0 - c) ** 5)
 
     @property
     def storm(self):
@@ -387,7 +399,8 @@ def _storm_params(k):
 
 def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
              direction=(1.0, 0.35), wobble=0.045,
-             seed=None, waves=None, choppy=0.0, gloss=None, storm=None):
+             seed=None, waves=None, choppy=0.0, gloss=None, storm=None,
+             fresnel=0.38):
     """ANY dense horizontal plane mesh becomes living water: geometric waves
     (3 directional sines) + planar reflection that wobbles with the wave
     normals. Use plane_grid(...) for the mesh (GX-T18). Returns the mob;
@@ -403,7 +416,8 @@ def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
     if gloss is None:                       # designer defaults (user-approved):
         gloss = 0.75 if choppy > 0.4 else 0.85  # broken water scatters more
     rig = _WaterRig(mob, scene, z0, amp, wavelength, speed, direction, wobble,
-                    seed=seed, n_waves=waves, choppy=choppy, gloss=gloss)
+                    seed=seed, n_waves=waves, choppy=choppy, gloss=gloss,
+                    fresnel=fresnel)
     if hasattr(mob, "set_stroke"):
         mob.set_stroke(width=0)
     mob.paint = mob.paint.but(texture=rig.cam2)
