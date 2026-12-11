@@ -68,19 +68,29 @@ class CurlNoise:
 
 class ParticleWorld:
     def __init__(self, scene, n_max=3000, emit_rate=500.0,
-                 nozzle=(0.0, 0.0, 0.6), nozzle_r=0.12,
-                 life=(2.4, 3.8), v0=0.55, jitter=0.12,
+                 nozzle=(0.0, 0.0, 0.6), nozzle_r=0.12, nozzle_b=None,
+                 life=(2.4, 3.8), v0=0.55, v0_dir=(0.0, 0.0, 1.0), jitter=0.12,
                  temp0=1.0, cool=0.35, buoy=2.2, drag=1.6,
                  swirl=0.9, swirl_scale=0.9, swirl_speed=0.6,
                  grow=0.45, size0=0.06, color="#b8c0c8", alpha0=0.55,
+                 floor=None, slump=0.8,
                  seed=7):
+        """nozzle_b: দিলে জন্ম হয় nozzle→nozzle_b রেখা বরাবর (দাবানল-সারি,
+        বৃষ্টির আকাশ-চাদর)। floor: z-মেঝে — ঠেকলে পড়া থামে, slump-বলে পাশে
+        গড়ায় (ঠান্ডা ভারী গ্যাসের gravity-current-এর সৎ-ঘোষিত প্রক্সি:
+        ড্রাই-আইস, ধুলা-থিতোনো, তুষার-জমা)। v0_dir: জন্ম-বেগের দিক।"""
         self.scene = scene
         self.n = n_max
         self.rng = np.random.default_rng(seed)
         self.p = dict(emit=emit_rate, nozzle=np.array(nozzle, float),
-                      nozzle_r=nozzle_r, life=life, v0=v0, jitter=jitter,
+                      nozzle_r=nozzle_r,
+                      nozzle_b=None if nozzle_b is None else np.array(nozzle_b, float),
+                      life=life, v0=v0,
+                      v0_dir=np.array(v0_dir, float) / max(np.linalg.norm(v0_dir), 1e-9),
+                      jitter=jitter,
                       temp0=temp0, cool=cool, buoy=buoy, drag=drag,
-                      swirl=swirl, grow=grow, size0=size0, alpha0=alpha0)
+                      swirl=swirl, grow=grow, size0=size0, alpha0=alpha0,
+                      floor=floor, slump=slump)
         self.curl = CurlNoise(self.rng, scale=swirl_scale, speed=swirl_speed)
         self.fields: dict[str, list] = {}       # name -> [fn, awake]
 
@@ -133,12 +143,15 @@ class ParticleWorld:
             if kd:
                 ang = self.rng.uniform(0, 2 * np.pi, kd)
                 rad = P["nozzle_r"] * np.sqrt(self.rng.uniform(0, 1, kd))
-                self.pos[dead] = P["nozzle"] + np.column_stack(
+                base = P["nozzle"]
+                if P["nozzle_b"] is not None:        # রেখা-উৎস: সারি বরাবর জন্ম
+                    u = self.rng.uniform(0, 1, (kd, 1))
+                    base = P["nozzle"] + u * (P["nozzle_b"] - P["nozzle"])
+                self.pos[dead] = base + np.column_stack(
                     [rad * np.cos(ang), rad * np.sin(ang), np.zeros(kd)])
-                self.vel[dead] = np.column_stack([
-                    self.rng.normal(0, P["jitter"], kd),
-                    self.rng.normal(0, P["jitter"], kd),
-                    P["v0"] * self.rng.uniform(0.8, 1.2, kd)])
+                self.vel[dead] = (P["v0"] * self.rng.uniform(0.8, 1.2, (kd, 1))
+                                  * P["v0_dir"]
+                                  + self.rng.normal(0, P["jitter"], (kd, 3)))
                 self.age[dead] = 0.0
                 self.life[dead] = self.rng.uniform(*P["life"], kd)
                 self.temp[dead] = P["temp0"] * self.rng.uniform(0.9, 1.1, kd)
@@ -156,8 +169,19 @@ class ParticleWorld:
                 if awake:
                     acc += fn(x, v, self.t)
             v = v + acc * dt
+            x = x + v * dt
+            if P["floor"] is not None:               # মেঝে: থামো + পাশে গড়াও
+                zf = P["floor"] + 0.02
+                on = x[:, 2] < zf
+                if on.any():
+                    x[on, 2] = zf
+                    sink = np.abs(np.minimum(v[on, 2], 0.0))   # পড়ার বেগ →
+                    v[on, 2] = 0.0                             # পার্শ্ব-গড়ানো
+                    out = x[on, :2] - P["nozzle"][None, :2]
+                    out /= np.linalg.norm(out, axis=1, keepdims=True) + 1e-6
+                    v[on, :2] += P["slump"] * (sink + 0.3 * dt)[:, None] * out
             self.vel[a] = v
-            self.pos[a] = x + v * dt
+            self.pos[a] = x
             self.age[a] += dt
             self.alive[a] &= (self.age[a] < self.life[a])
 

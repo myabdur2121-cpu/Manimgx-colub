@@ -492,3 +492,11 @@ renders in 23.1 s. CurlNoise: analytic curl of sine-sum psi -> numerical div ~1e
 (2) vertex RGBA lives in `mob.paint`; update via `mob.paint = mob.paint.but(fill=...)`;
 (3) first ~10 ticks ~150 ms (shader warmup for alpha-blended mesh) — ignore in medians;
 (4) updaters tick at simulation_rate (48), not frame_rate (24): budget step cost per TICK.
+**Sprint-3b:** ParticleWorld grew `nozzle_b` (line/area emitter), `floor`+`slump`
+(gravity-current proxy), `v0_dir`. Three-smokes presets: chulha buoy+2.2 | wildfire
+buoy+5 line | dry-ice buoy−1.8 floor. **BIG GX LAWS (measured):** (1) rendering happens
+per WRITTEN frame — sim ticks are render-free; (2) transparent OVERDRAW is the monster:
+cost ∝ covered pixels × layers (a dense quad-cloud made 480p frames cost 3 s; thinning
+quads gave 13×: 248→19 s). Keep smoke quads small/sparse; real cure = textured puff
+impostors (uvs+texture exist on MeshMobject) — debt. CuPy court #1: numpy fine to 20k
+particles (11.7 ms/tick CPU) — adjourned with evidence.
