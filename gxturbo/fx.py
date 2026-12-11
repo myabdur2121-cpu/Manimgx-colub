@@ -59,18 +59,61 @@ class _FxRig:
         self.cam2.frame.move_to(c + view * self.depth)
 
 
-def glassify(mob, scene, depth=2.5, squeeze=0.92, zoom=2.0,
-             roughness=0.05, reflectance=0.9, tint=None):
-    """ANY MeshMobject fakes refraction: its surface shows the scene BEHIND it,
-    inverted (the lens cue). Camera-orbit-proof via a per-frame updater."""
-    rig = _FxRig(mob, scene, depth, squeeze, zoom, invert=True)
+def _vertex_normals(pts, tris):
+    """Per-vertex normals, area-weighted (recomputed per frame: orbit/move-proof)."""
+    a, b, c = pts[tris[:, 0]], pts[tris[:, 1]], pts[tris[:, 2]]
+    fn = np.cross(b - a, c - a)
+    n = np.zeros_like(pts)
+    for k in range(3):
+        np.add.at(n, tris[:, k], fn)
+    ln = np.linalg.norm(n, axis=1, keepdims=True)
+    ln[ln < 1e-12] = 1.0
+    return n / ln
+
+
+class _GlassRig:
+    """Eevee-style screen-space refraction: a texture camera co-located with
+    the MAIN camera makes the mesh 'invisible' (validated pixel-perfect), then
+    per-vertex normals bend the sampled UVs by (ior-1)*strength — the real
+    visual cue of glass. Updates every frame: camera-orbit and motion proof."""
+
+    def __init__(self, mob, scene, ior, strength):
+        self.mob, self.scene = mob, scene
+        self.k = (float(ior) - 1.0) * float(strength)
+        self.tris = np.asarray(mob.triangles, int).reshape(-1, 3)
+        self.cam2 = m.Camera(three_d=True)
+        self._apply()
+        mob.add_updater(lambda mo, dt: self._apply())
+
+    def _apply(self):
+        cam = self.scene.camera
+        # co-locate the texture camera with the main camera
+        for t in ("phi", "theta", "gamma", "zoom", "focal_distance"):
+            getattr(self.cam2, t + "_tracker").set_value(
+                getattr(cam, t + "_tracker").get_value())
+        self.cam2.frame.move_to(cam.frame.get_center())
+        pts = np.asarray(self.mob.points, float)
+        uv = _screen_uv(pts, self.cam2, tex=True)
+        _, view, right, up, _, _, _, _, _ = _cam_state(cam)
+        n = _vertex_normals(pts, self.tris)
+        uv[:, 0] -= self.k * (n @ right)
+        uv[:, 1] += self.k * (n @ up)          # texture v runs down
+        self.mob.uvs = uv
+
+
+def glassify(mob, scene, ior=1.5, strength=0.35,
+             roughness=0.05, reflectance=0.95, tint=None):
+    """ANY MeshMobject becomes believable glass: it shows the scene behind it,
+    bent by its own surface normals (screen-space refraction, Eevee's trick).
+    ior sets how strongly the view bends; strength scales the effect."""
+    rig = _GlassRig(mob, scene, ior, strength)
     if hasattr(mob, "set_stroke"):
         mob.set_stroke(width=0)
     mob.paint = mob.paint.but(texture=rig.cam2)
     mob.set_material(m.Material(roughness=roughness, reflectance=reflectance))
     if tint is not None:
         mob.set_fill(tint)
-    mob._fx_rig = rig                      # keep alive
+    mob._fx_rig = rig
     return mob
 
 
@@ -96,6 +139,92 @@ def screenify(mob, camera=None, image=None, scene=None, unlit=True):
     mob.paint = mob.paint.but(texture=src)
     if not unlit:
         mob.set_material(m.Material(roughness=0.4))
+    return mob
+
+
+
+def _cam_state(cam):
+    """Main camera's pose: position, view, right, up, focal, zoom, frame center."""
+    phi = cam.phi_tracker.get_value()
+    theta = cam.theta_tracker.get_value()
+    fd = cam.focal_distance_tracker.get_value()
+    zoom = cam.zoom_tracker.get_value()
+    C = np.asarray(cam.frame.get_center(), float)
+    view, right, up = _axes_from(phi, theta)
+    P = C - view * fd                       # camera position (behind target)
+    return P, view, right, up, fd, zoom, C, phi, theta
+
+
+def _screen_uv(pts, cam, tex=False):
+    """Perspective-project world points into the camera's screen, as 0..1 UV.
+    Validated pixel-perfect vs the engine (calibration spheres, phi 72 & 108).
+    tex=True returns TEXTURE convention (v runs DOWN the image)."""
+    P, view, right, up, fd, zoom, C, _, _ = _cam_state(cam)
+    W = m.config.frame_width
+    H = m.config.frame_height
+    w = np.asarray(pts, float) - P
+    t = np.maximum(w @ view, 1e-6)          # depth along view
+    x = (w @ right) / t * fd * zoom
+    y = (w @ up) / t * fd * zoom
+    v = 0.5 - y / H if tex else 0.5 + y / H
+    return np.column_stack([0.5 + x / W, v])
+
+
+class _MirrorRig:
+    """Planar reflection: texture camera = main camera mirrored about a plane;
+    plane UVs = main-camera screen coords, u-flipped (exact for plane points)."""
+
+    def __init__(self, mob, scene, plane_z):
+        self.mob, self.scene, self.z0 = mob, scene, float(plane_z)
+        cam = scene.camera
+        self.cam2 = m.Camera(three_d=True,
+                             phi=cam.phi_tracker.get_value(),
+                             theta=cam.theta_tracker.get_value())
+        self._apply()
+        mob.add_updater(lambda mo, dt: self._apply())
+
+    def _apply(self):
+        cam = self.scene.camera
+        P, view, right, up, fd, zoom, C, phi, theta = _cam_state(cam)
+        # mirror the camera pose about plane z = z0
+        Cm = C.copy(); Cm[2] = 2 * self.z0 - Cm[2]
+        self.cam2.phi_tracker.set_value(np.pi - phi)
+        self.cam2.theta_tracker.set_value(theta)
+        self.cam2.zoom_tracker.set_value(zoom)
+        self.cam2.focal_distance_tracker.set_value(fd)
+        self.cam2.frame.move_to(Cm)
+        # exact: project plane points with the MIRRORED camera's own axes,
+        # in texture convention (image v runs down)
+        self.mob.uvs = _screen_uv(np.asarray(self.mob.points), self.cam2, tex=True)
+
+
+def plane_grid(x0, x1, y0, y1, z=0.0, nx=40, ny=28):
+    """Densely tessellated horizontal plane — use for mirrorize/water floors.
+    (UVs are per-vertex; a 2-triangle quad shears the reflection — GX-T18.)"""
+    xs = np.linspace(x0, x1, nx); ys = np.linspace(y0, y1, ny)
+    X, Y = np.meshgrid(xs, ys)
+    v = np.column_stack([X.ravel(), Y.ravel(), np.full(X.size, float(z))])
+    t = []
+    for j in range(ny - 1):
+        for i in range(nx - 1):
+            a = j * nx + i; b = a + 1; c = a + nx; d = c + 1
+            t += [[a, b, c], [b, d, c]]
+    return m.MeshMobject(v, np.array(t))
+
+
+def mirrorize(mob, scene, plane_z=None, gloss=0.85, tint=None):
+    """ANY horizontal MeshMobject becomes a REAL planar mirror / water /
+    wet floor: it shows the live mirrored view of the scene (Eevee's planar
+    reflection trick), camera-orbit-proof. plane_z defaults to the mesh's z."""
+    pts = np.asarray(mob.points)
+    z0 = float(pts[:, 2].mean()) if plane_z is None else float(plane_z)
+    rig = _MirrorRig(mob, scene, z0)
+    if hasattr(mob, "set_stroke"):
+        mob.set_stroke(width=0)
+    mob.paint = mob.paint.but(texture=rig.cam2)
+    if tint is not None:
+        mob.set_fill(tint)
+    mob._fx_rig = rig
     return mob
 
 

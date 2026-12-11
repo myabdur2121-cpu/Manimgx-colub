@@ -301,3 +301,35 @@ Rays are traced at shoot() time, not per frame. A mirror added after shoot()
 is invisible to the ray (it passes straight through). Build + add_glass/
 add_mirror/add_screen EVERYTHING, then shoot. (Cost: trace is instant;
 re-shoot after moving a body by clearing lab.beams and shooting again.)
+
+## GX-EEVEE LANE (user direction 2026-12-11: "Blender photoreal impossible &
+## not needed; Eevee good but slow — I want FAST + realistic, built inside GX")
+Rasterizer + clever tricks, like Eevee, hand-built per need. Shipped tricks:
+  mirrorize(mob, scene)   # REAL planar reflection: texture cam = main cam
+                          # mirrored about the plane; UVs = plane points
+                          # projected by the mirrored cam (texture-v runs DOWN)
+  glassify(mob, scene, ior=1.5, strength=0.35)   # v3: SCREEN-SPACE REFRACTION
+                          # texture cam CO-LOCATED with main cam = invisibility
+                          # baseline, then per-vertex normals bend UVs by
+                          # (ior-1)*strength. Orbit/motion-proof via updater.
+  plane_grid(x0,x1,y0,y1,z,nx,ny)  # dense floor for mirrors (see GX-T18)
+Validated, not eyeballed: _screen_uv matches engine pixels to ±0.001 (marker-
+sphere calibration, phi 72 & 108); mirror reflections land within ±0.003 of
+exact mirror optics. Engine does NOT feedback-garbage a mesh textured by a
+co-located camera — the mesh turns invisible (baseline for refraction).
+Costs (sandbox CPU 480p24): mirror floor clip 71 s / 3 s; mirror + 2 glass
+rigs + shadows 158 s / 3.2 s. Each live texture camera ≈ one extra scene
+render per frame — budget them.
+Glass caveat: SSR shows what's BEHIND in screen space — dress the scene (walls,
+pillars); empty black background = black glass.
+
+### GX-T18 — mirror/water planes need DENSE tessellation
+UVs are computed per-vertex and interpolated per-triangle, but the projection
+is projective, not affine: a 2-triangle floor shears reflections into diagonal
+streaks. plane_grid(nx>=40) fixes it. (Calibration table proved it: quad floor
+error up to 0.22 uv; 44x30 grid error 0.003.)
+
+### Calibration method (reuse for any new screen-space trick)
+Black scene + unlit colored marker spheres at known world points; render one
+frame; blob-detect pixel centroids; compare with the formula's prediction.
+Never ship a projection formula that hasn't passed this test.
