@@ -233,18 +233,35 @@ class _WaterRig:
     """Real moving waves (sum of 3 directional sines displaces the vertices)
     + planar reflection whose UVs wobble with the wave normals."""
 
-    def __init__(self, mob, scene, z0, amp, wavelength, speed, direction, wobble):
+    def __init__(self, mob, scene, z0, amp, wavelength, speed, direction, wobble,
+                 seed=None, n_waves=None, choppy=0.0):
         self.mob, self.scene, self.z0 = mob, scene, float(z0)
         self.amp, self.wobble, self.t = float(amp), float(wobble), 0.0
+        self.choppy = float(choppy)
         self.base = np.asarray(mob.points, float).copy()
         d = np.asarray(direction, float)[:2]
         d = d / max(np.linalg.norm(d), 1e-9)
         rot = lambda a: np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
         k0 = 2 * np.pi / float(wavelength)
-        # (dir_xy, wavenumber, amplitude_share, phase_speed)
-        self.waves = [(d,            k0,       0.55, speed * k0),
-                      (rot(0.72) @ d, k0 * 1.8, 0.30, speed * k0 * 1.25),
-                      (rot(-0.9) @ d, k0 * 3.1, 0.15, speed * k0 * 1.6)]
+        if seed is None:
+            # calm pond: 3 fixed interfering sines (deterministic, no RNG)
+            self.waves = [(d,             k0,       0.55, speed * k0,        0.0),
+                          (rot(0.72) @ d, k0 * 1.8, 0.30, speed * k0 * 1.25, 0.0),
+                          (rot(-0.9) @ d, k0 * 3.1, 0.15, speed * k0 * 1.6,  0.0)]
+        else:
+            # sea spectrum: n random-but-reproducible waves (same seed = same water)
+            rng = np.random.default_rng(int(seed))
+            n = int(n_waves or 7)
+            waves = []
+            for _ in range(n):
+                dxy = rot(rng.uniform(-1.25, 1.25)) @ d
+                k = k0 * np.exp(rng.uniform(0.0, 1.45))      # 1x..~4.3x shorter
+                share = (k0 / k) ** 1.1 * rng.uniform(0.7, 1.3)  # long waves taller
+                # deep-water dispersion: phase speed ∝ 1/sqrt(k) → ω ∝ sqrt(k)
+                w = speed * k0 * np.sqrt(k / k0) * rng.uniform(0.92, 1.1)
+                waves.append([dxy, k, share, w, rng.uniform(0, 2 * np.pi)])
+            tot = sum(wv[2] for wv in waves)
+            self.waves = [(wv[0], wv[1], wv[2] / tot, wv[3], wv[4]) for wv in waves]
         cam = scene.camera
         self.cam2 = m.Camera(three_d=True,
                              phi=cam.phi_tracker.get_value(),
@@ -255,8 +272,8 @@ class _WaterRig:
     def field(self, x, y):
         """Wave height z and x/y slope at points (vectorized)."""
         z = np.zeros_like(x); dzx = np.zeros_like(x); dzy = np.zeros_like(x)
-        for dxy, k, share, w in self.waves:
-            ph = k * (x * dxy[0] + y * dxy[1]) - w * self.t
+        for dxy, k, share, w, ph0 in self.waves:
+            ph = k * (x * dxy[0] + y * dxy[1]) - w * self.t + ph0
             a = self.amp * share
             z += a * np.sin(ph)
             c = a * k * np.cos(ph)
@@ -274,6 +291,14 @@ class _WaterRig:
         pts = self.base.copy()
         z, dzx, dzy = self.field(pts[:, 0], pts[:, 1])
         pts[:, 2] = self.z0 + z
+        if self.choppy:
+            # Gerstner-style horizontal pinch: crests sharpen, troughs flatten
+            for dxy, k, share, w, ph0 in self.waves:
+                ph = k * (self.base[:, 0] * dxy[0] + self.base[:, 1] * dxy[1]) \
+                     - w * self.t + ph0
+                q = self.choppy * self.amp * share
+                pts[:, 0] += q * dxy[0] * np.cos(ph)
+                pts[:, 1] += q * dxy[1] * np.cos(ph)
         self.mob.points = pts
         # mirrored camera about the MEAN plane
         Cm = C.copy(); Cm[2] = 2 * self.z0 - Cm[2]
@@ -308,14 +333,19 @@ class _WaterRig:
 
 
 def waterize(mob, scene, plane_z=None, amp=0.06, wavelength=2.8, speed=1.1,
-             direction=(1.0, 0.35), wobble=0.045):
+             direction=(1.0, 0.35), wobble=0.045,
+             seed=None, waves=None, choppy=0.0):
     """ANY dense horizontal plane mesh becomes living water: geometric waves
     (3 directional sines) + planar reflection that wobbles with the wave
     normals. Use plane_grid(...) for the mesh (GX-T18). Returns the mob;
-    mob._fx_rig.float_on(duck) makes things ride the waves."""
+    mob._fx_rig.float_on(duck) makes things ride the waves.
+    Default = calm pond (3 fixed sines). seed=N → sea spectrum: `waves` (6-8)
+    random-but-reproducible components with deep-water dispersion (long waves
+    travel faster). choppy=0..1 → Gerstner crest sharpening."""
     pts = np.asarray(mob.points)
     z0 = float(pts[:, 2].mean()) if plane_z is None else float(plane_z)
-    rig = _WaterRig(mob, scene, z0, amp, wavelength, speed, direction, wobble)
+    rig = _WaterRig(mob, scene, z0, amp, wavelength, speed, direction, wobble,
+                    seed=seed, n_waves=waves, choppy=choppy)
     if hasattr(mob, "set_stroke"):
         mob.set_stroke(width=0)
     mob.paint = mob.paint.but(texture=rig.cam2)

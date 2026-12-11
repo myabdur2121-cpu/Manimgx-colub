@@ -367,6 +367,16 @@ Mechanics: REAL geometry waves (sum of 3 directional sines displaces vertices
 every frame — mob.points IS writable per frame) + the mirror rig projection,
 plus UVs wobbled by the analytic wave normals. float_on() samples the same
 wave field, so floaters bob in sync with the surface.
+Two moods, one verb (defaults = calm pond, fully deterministic):
+    waterize(pool, scene)                                  # pond: 3 fixed sines
+    waterize(pool, scene, seed=7, waves=7, choppy=0.7,
+             amp=0.13, wavelength=2.4, speed=1.5)          # sea
+seed=N → reproducible random spectrum (same seed = same water, like FFT-ocean
+in miniature) with deep-water dispersion (omega ∝ sqrt(k): long waves faster).
+choppy=0..1 → Gerstner horizontal pinch (sharp crests). float_on stays in
+sync in both moods (same wave field).
 Notes: water shows the mirrored SCENE — empty black sky = black water (dress
 the far side or accept the night look). Dense grid required (GX-T18).
-Measured: 72x50 grid + duck + shadows, 4 s clip 480p = 131 s sandbox CPU.
+choppy shifts edge vertices sideways → pool rim goes jagged: make the grid
+larger than the visible frame or hide the rim behind banks.
+Measured: 72x50 grid + duck + shadows, 4 s clip 480p = 131 s pond / 130 s sea.
