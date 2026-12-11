@@ -249,3 +249,17 @@ inner glass wall. Probes photo-real on first materials pass.
 Camera location keyframes at two orbit points interpolate along the straight
 line BETWEEN them — mid-orbit the camera dives inside the subject. Insert a
 keyframe every ~35-50 degrees of arc (both bpy and GX move_camera journeys).
+
+## GX SELF-SUFFICIENCY push (user mandate: "everything inside GX, speed is why GX")
+Found two hidden engine superpowers and packaged them (gxturbo/fx.py):
+1. MeshMobject(texture=Camera): LIVE second-camera view on any mesh, per frame.
+   lens_ball() = fake refraction: inverted behind-scene image inside a glass
+   sphere (duck showed upside-down, pillars side-swapped — the real cue), at
+   rasterizer speed (~10 s for a 0.5 s 480p clip incl. warmup; Cycles needed
+   minutes/frame for the true version). v1: static-ish main camera (UV axes
+   fixed at build; orbiting camera needs UV updater — future).
+   Same tool = mirrors/portals/CCTV screens later.
+2. camera.bloom + tone_mapping="agx" + exposure + ambient_occlusion:
+   cinematic(scene.camera, bloom=.12) makes neon GLOW (night city, 1.6 s/12f).
+Blender lane remains ONLY for true path-traced stills when the user wants them;
+the mission is GX-native everything (user: "BLENDER প্রচুর সময় লাগে, তাই GX").
