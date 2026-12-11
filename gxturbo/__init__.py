@@ -23,3 +23,5 @@ from .props import glass_vessel
 from .fx import sky_dome, pond_banks, glassify, screenify, cinematic, mirrorize, waterize, plane_grid
 from .optics import OpticsLab, wavelength_to_rgb
 from .energy import EnergyMeter
+
+from .world import World

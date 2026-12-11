@@ -440,3 +440,18 @@ Vertex-colored meshes: MeshMobject(vertex_colors=) — Sphere's pipeline rejects
 per-vertex fill ("Can't stretch array"). Dome: radius 30 (texture-cam far),
 below-horizon dip 0.6 rad, gradient sin(a)^1.7 keeps dusk warmth low.
 T4 @1080p30, 7 s: after 32.5 s / before 10.0 s (~15x vs sandbox est).
+
+### Sprint-2 — World (Director) + Frustum Culling [gxturbo/world.py]
+    world = World(scene); world.register_cullables(mobs)
+    world.add_system("frustum", world.frustum_system, awake=False)
+    world.attach(host); world.wake("frustum"); world.stats
+Visibility = engine's own projection math (fx._screen_uv); hysteresis
+margins in/out 1.1/1.45 kill add/remove churn; add/remove BATCHED.
+Measured (T4 480p, 8078 objs): OFF 873 ms/frame -> ON 25 ms, drawn 402 (~35x).
+LESSON: many-object scenes are CPU(Python)-bound — GPU gains need instancing.
+Traps: register_cullables uses get_family() points (groups have empty .points);
+HUD overlay = scene.add_fixed_in_frame_mobjects(t) (the property set is DERIVED
+— mutating it does nothing); remove via camera._fixed_in_frame.pop(mob, None);
+kernel caches gxturbo — colab restart-kernel after re-upload.
+Render-budget rules: probe ladder 1-frame -> 3 s mini -> final 480p24 6–10 s;
+ONE big render per sprint, announce estimate first; >60 s jobs = poll, never block.
