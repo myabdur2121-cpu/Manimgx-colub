@@ -20,4 +20,4 @@ from .blend import blend2glb
 from .scatter import ModelCrowd
 from .light import beam, make_glass, make_metal
 from .props import glass_vessel
-from .fx import lens_ball, cinematic
+from .fx import glassify, screenify, cinematic

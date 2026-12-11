@@ -263,3 +263,17 @@ Found two hidden engine superpowers and packaged them (gxturbo/fx.py):
    cinematic(scene.camera, bloom=.12) makes neon GLOW (night city, 1.6 s/12f).
 Blender lane remains ONLY for true path-traced stills when the user wants them;
 the mission is GX-native everything (user: "BLENDER প্রচুর সময় লাগে, তাই GX").
+
+## fx v2 — UNIVERSAL (user: "api not reusable for any object" — correct, rebuilt)
+lens_ball() is gone. The verbs now work on ANY MeshMobject:
+    glassify(mob, scene)          # fake refraction on any shape
+    screenify(mob, camera|image)  # any surface = live view / poster
+    cinematic(scene.camera)       # bloom + AgX
+Mechanics: _FxRig updater re-reads main camera phi/theta EVERY FRAME, re-aims
+the texture Camera behind the object and recomputes UVs from the object's
+bbox projected on the camera's right/up — so it survives orbiting cameras
+(v1's breaker) and arbitrary shapes. Proof: Sphere + imported duck + vessel
+tube all glassified by the same call, 3 s orbiting clip, 48 s sandbox
+(3 live texture cameras + shadows). Strokes auto-zeroed.
+Pattern for future fx: the API verb takes (mob, scene) — never builds its own
+geometry. Same rig will drive mirrors/portals next.
