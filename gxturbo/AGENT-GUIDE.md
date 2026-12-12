@@ -537,3 +537,8 @@ toward are read LIVE every frame (animate lights by mutating attributes).
 Volumetric shaft: cone mesh with VERTEX-alpha fade (apex dense -> rim ~0)
 + impostor dust in the beam. 12-s day->dusk->night demo: 480p in 4.8 s,
 1080p in 19.1 s (Eevee reference: ~8.4 min).
+
+### Sprint-6 fix session (sp7) — two laws every agent must know
+1. **Impostor particles ARE shadow casters.** The shadow depth pass ignores alpha: every particle quad is an opaque caster. Dust born near a shadowed SpotLight's apex paints giant black jagged "teeth" on lit walls; even mid-beam dust leaves 1:1 ragged shadows. There is NO per-mobject cast switch in manimgx 0.1.1 ⇒ shadowed spot + beam dust is impossible — pick one (we ship SPOTSH=0, dust on; the day-time sun shadows are untouched). Proven by 5-step elimination: sky-band, softness, trees, beam cone all acquitted (identical jaggies, fixed seed made the pattern reproducible); DUST=0 instantly clean.
+2. **Spot shadow maps are frustum-fit, not world-fit.** Sky-band size does not change spot shadow resolution (SKY=0 vs SKY=1 identical). Softness won't hide impostor-caster teeth.
+3. **Still-watch law: 1 still per second (ffmpeg fps=1 + tile contact sheet), not 3 hand-picked stills.** A rotating camera sees past shrunken geometry edges at moments your 3 stills missed (floating-island bug). Geometry margins must hold for the whole orbit: ground 44×34 needs RSKY=36 (corner-law: half-diag 27.8 < 36·cos(0.55)=30.7).
