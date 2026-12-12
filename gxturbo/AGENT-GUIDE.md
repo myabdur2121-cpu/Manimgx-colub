@@ -511,3 +511,15 @@ scene/seeds: classic 53.7 s (110.5 ms/fr) -> impostor 9.2 s (18.5 ms/fr),
 5.8x, real-time for a 9.25 s clip. Scene knobs: n_max/6, size0*2.8,
 alpha0*1.6. Trap: colab kernel keeps --env values from EARLIER execs —
 always pass PROBE/IMPOSTOR explicitly on every exec.
+
+## Sprint-5: the NVENC trial — x264 ACQUITTED (measured)
+gxturbo/nvenc.py NvencSink: render(video=None, frames=sink) -> frame.pixels()
+-> ffmpeg h264_nvenc pipe (writer thread; runtime-probe fallback to libx264 —
+`-encoders` listing h264_nvenc does NOT prove it runs: GPU-less boxes die
+with 'Cannot load libcuda', probe with a real tiny encode).
+T4 1080p24 full impostor scene: builtin x264 medium 48.7 ms/sim-fr =
+ultrafast 48.6 -> encoder is NOT the wall (Rust pipeline overlaps encode).
+NVENC hook 58.4: the python frames-hook costs ~+10 ms/sim-fr (blocking
+pixels() readback on the render thread). Laws: compare encoders only on WARM
+runs (driver shader cache persists across processes); the 1080p wall is the
+pixel pipeline (draw+readback). Keep NvencSink for CPU-offload needs only.
