@@ -523,3 +523,17 @@ NVENC hook 58.4: the python frames-hook costs ~+10 ms/sim-fr (blocking
 pixels() readback on the render thread). Laws: compare encoders only on WARM
 runs (driver shader cache persists across processes); the 1080p wall is the
 pixel pipeline (draw+readback). Keep NvencSink for CPU-offload needs only.
+
+## Sprint-6 (Ward B): shadows are cheap, sky domes are shadow monsters
+Measured T4 480p: SunLight(shadows=True) costs only ~+2.8 ms/fr. BUT the
+shadow pass treats EVERY mesh as a caster — even an unlit sky dome: a full
+dome + sun shadows = the whole world goes black (static or moving sun).
+Recipe "north-band sky": band azi 0..180deg (camera on the south side),
+alt -31..41deg, r=16, ground corners INSIDE r*cos(dip) (outside corners get
+a wall-shadow sheet). Keep the sun >=50deg elevation. Other laws: fixed-in-
+frame mobjects are outside the scene (unlit, no shadows — HUD safe);
+EnvironmentLight does NOT draw a background; light.intensity/light_color/
+toward are read LIVE every frame (animate lights by mutating attributes).
+Volumetric shaft: cone mesh with VERTEX-alpha fade (apex dense -> rim ~0)
++ impostor dust in the beam. 12-s day->dusk->night demo: 480p in 4.8 s,
+1080p in 19.1 s (Eevee reference: ~8.4 min).
