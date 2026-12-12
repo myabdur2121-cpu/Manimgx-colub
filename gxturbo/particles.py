@@ -32,11 +32,64 @@ import numpy as np
 
 from .partition import hex_to_rgba
 
-__all__ = ["ParticleWorld", "CurlNoise"]
+__all__ = ["ParticleWorld", "CurlNoise", "puff_atlas"]
 
 _QX = np.array([-1.0, 1.0, 1.0, -1.0])
 _QY = np.array([-1.0, -1.0, 1.0, 1.0])
 _TRI = np.array([[0, 1, 2], [0, 2, 3]])
+
+
+def _upsample(g, res):
+    """(n+1,n+1) grid -> (res,res), bilinear with smoothstep weights."""
+    n = g.shape[0] - 1
+    u = np.linspace(0, n, res)
+    i = np.minimum(u.astype(int), n - 1)
+    t = u - i
+    t = t * t * (3 - 2 * t)                              # smoothstep
+    rows = g[i, :] * (1 - t[:, None]) + g[i + 1, :] * t[:, None]   # (res, n+1)
+    return rows[:, i] * (1 - t[None, :]) + rows[:, i + 1] * t[None, :]
+
+
+def _fbm(rng, res, octaves=4):
+    """Cheap fBm in [0,1]: random coarse grids, smooth-upsampled, summed with
+    halving weights (numpy only — no scipy)."""
+    out = np.zeros((res, res))
+    amp, tot = 1.0, 0.0
+    for o in range(octaves):
+        n = 4 * (2 ** o)
+        out += amp * _upsample(rng.standard_normal((n + 1, n + 1)), res)
+        tot += amp
+        amp *= 0.5
+    out /= tot
+    lo, hi = out.min(), out.max()
+    return (out - lo) / (hi - lo + 1e-9)
+
+
+def puff_atlas(rng, cells=2, res=128):
+    """Sprint-4 impostor texture: a cells×cells atlas of soft smoke puffs.
+
+    Each cell = one puff: radial falloff gnawed by fBm noise (irregular,
+    cauliflower boundary) + a subtle baked top-light. White RGB (vertex
+    color tints it: fill × texture), alpha carries the shape. Alpha→0
+    before cell edges, so atlas cells never bleed. (cells*res)² RGBA uint8.
+    """
+    y, x = np.mgrid[0:res, 0:res] / (res - 1) * 2 - 1   # y runs down (image rows)
+    r = np.hypot(x, y)
+    base = np.clip(1 - r / 0.92, 0, 1)                   # radial falloff
+    edge = np.clip((0.96 - r) / 0.10, 0, 1)              # hard zero before the edge
+    atlas = np.zeros((cells * res, cells * res, 4), np.uint8)
+    for ci in range(cells):
+        for cj in range(cells):
+            n = _fbm(rng, res)
+            field = base ** 1.1 * (0.30 + 0.85 * n)      # noise gnaws the disk
+            a = np.clip((field - 0.14) / 0.42, 0, 1) ** 1.25 * edge
+            lum = (0.74 + 0.14 * n                        # noise also shades RGB
+                   + 0.16 * np.clip((0.35 - y) / 1.35, 0, 1))   # baked top-light
+            cell = atlas[ci * res:(ci + 1) * res, cj * res:(cj + 1) * res]
+            for ch in range(3):
+                cell[..., ch] = (255 * np.clip(lum, 0, 1)).astype(np.uint8)
+            cell[..., 3] = (255 * a).astype(np.uint8)
+    return atlas
 
 
 class CurlNoise:
@@ -74,6 +127,7 @@ class ParticleWorld:
                  swirl=0.9, swirl_scale=0.9, swirl_speed=0.6,
                  grow=0.45, size0=0.06, color="#b8c0c8", alpha0=0.55,
                  floor=None, slump=0.8,
+                 impostor=False, puff_cells=2, puff_res=128, spin=0.6,
                  seed=7):
         """nozzle_b: দিলে জন্ম হয় nozzle→nozzle_b রেখা বরাবর (দাবানল-সারি,
         বৃষ্টির আকাশ-চাদর)। floor: z-মেঝে — ঠেকলে পড়া থামে, slump-বলে পাশে
@@ -109,8 +163,33 @@ class ParticleWorld:
         self._rgba[:, :3] = rgb
         import manimgx as m
         tris = (_TRI[None] + (np.arange(n_max) * 4)[:, None, None]).reshape(-1, 3)
-        self.mobject = m.MeshMobject(self.pos.repeat(4, 0), tris,
-                                     vertex_colors=self._rgba.copy())
+        self.impostor = bool(impostor)
+        if self.impostor:
+            # sprint-4: few big textured puffs instead of many flat quads
+            # (overdraw law: cost ∝ covered px × layers — fewer layers win)
+            atlas = puff_atlas(self.rng, cells=puff_cells, res=puff_res)
+            # texture RGB REPLACES vertex RGB (measured, sprint-4 probe:
+            # brown wildfire came out white) — so bake the tint into the atlas;
+            # vertex alpha still multiplies, so per-particle fade survives.
+            atlas[..., :3] = (atlas[..., :3] * np.asarray(rgb)).astype(np.uint8)
+            cell = self.rng.integers(0, puff_cells * puff_cells, n_max)
+            ci, cj = cell // puff_cells, cell % puff_cells
+            w = 1.0 / puff_cells
+            pad = 0.02 * w                       # stay inside the cell
+            u0, v0 = cj * w + pad, ci * w + pad  # uv (0,0) = picture top-left
+            u1, v1 = (cj + 1) * w - pad, (ci + 1) * w - pad
+            # corners (_QX,_QY): (-1,-1),(1,-1),(1,1),(-1,1); quad y up = image v up→v0 side is TOP
+            self._uvs = np.column_stack([
+                np.column_stack([u0, u1, u1, u0]).ravel(),
+                np.column_stack([v1, v1, v0, v0]).ravel()]).reshape(-1, 2)
+            self._ang0 = self.rng.uniform(0, 2 * np.pi, n_max)
+            self._spin = self.rng.uniform(-spin, spin, n_max)
+            self.mobject = m.MeshMobject(self.pos.repeat(4, 0), tris,
+                                         vertex_colors=self._rgba.copy(),
+                                         uvs=self._uvs, texture=atlas)
+        else:
+            self.mobject = m.MeshMobject(self.pos.repeat(4, 0), tris,
+                                         vertex_colors=self._rgba.copy())
 
     # ── extra force fields with a sleep/wake switch (budget rule) ──────────
     def add_field(self, name, fn, awake=False):
@@ -194,7 +273,15 @@ class ParticleWorld:
         fade = np.clip(1 - self.age / self.life, 0.0, 1.0)
         alpha = np.where(self.alive, self.p["alpha0"] * fade
                          / (1 + self.p["grow"] * self.age), 0.0)
-        off = (_QX[None, :, None] * right + _QY[None, :, None] * up)  # (1,4,3)
+        if self.impostor:                       # per-puff roll: a = a0 + spin·age
+            a = self._ang0 + self._spin * self.age
+            ca, sa = np.cos(a)[:, None], np.sin(a)[:, None]
+            R = ca * right + sa * up             # (n,3) rotated billboard axes
+            U = ca * up - sa * right
+            off = (_QX[None, :, None] * R[:, None, :]
+                   + _QY[None, :, None] * U[:, None, :])          # (n,4,3)
+        else:
+            off = (_QX[None, :, None] * right + _QY[None, :, None] * up)  # (1,4,3)
         verts = self.pos[:, None, :] + s[:, None, None] * off
         self.mobject.points = verts.reshape(-1, 3)
         self._rgba[:, 3] = np.repeat(alpha, 4)

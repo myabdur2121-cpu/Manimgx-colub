@@ -500,3 +500,14 @@ cost ∝ covered pixels × layers (a dense quad-cloud made 480p frames cost 3 s;
 quads gave 13×: 248→19 s). Keep smoke quads small/sparse; real cure = textured puff
 impostors (uvs+texture exist on MeshMobject) — debt. CuPy court #1: numpy fine to 20k
 particles (11.7 ms/tick CPU) — adjourned with evidence.
+
+## Sprint-4: puff impostor (the overdraw medicine, PAID)
+ParticleWorld(impostor=True, puff_cells=2, puff_res=128, spin=0.6):
+puff_atlas() bakes fBm-gnawed soft puffs; per-slot atlas cell (static UVs),
+per-slot spin; tint is baked INTO the atlas because a MeshMobject texture
+REPLACES vertex RGB (measured: brown wildfire rendered white) while vertex
+ALPHA still multiplies (fade works). Measured T4 480p24, same three-smokes
+scene/seeds: classic 53.7 s (110.5 ms/fr) -> impostor 9.2 s (18.5 ms/fr),
+5.8x, real-time for a 9.25 s clip. Scene knobs: n_max/6, size0*2.8,
+alpha0*1.6. Trap: colab kernel keeps --env values from EARLIER execs —
+always pass PROBE/IMPOSTOR explicitly on every exec.
